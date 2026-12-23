@@ -15,8 +15,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/forrestthomas/drydock/internal/exitcode"
-	"github.com/forrestthomas/drydock/internal/scrub"
+	"github.com/forrestthomas/careenage/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/scrub"
 )
 
 // forbidden are flags a caller may never supply: the wrapper owns the target, so
@@ -35,6 +35,47 @@ var defaultVerbs = map[string]bool{
 	"patch": true, "label": true, "annotate": true, "scale": true,
 }
 
+// Ownership reports whether a namespace is owned by the current run.
+type Ownership interface {
+	Owns(ctx context.Context, namespace string) (bool, error)
+}
+
+// isWrite reports whether an invocation mutates cluster state and therefore must
+// be confined to a namespace owned by the run.
+func isWrite(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "apply", "create", "patch", "label", "annotate", "scale", "exec":
+		return true
+	case "rollout":
+		if len(args) > 1 {
+			switch args[1] {
+			case "restart", "undo", "pause", "resume":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namespaceOf extracts an explicit namespace from kubectl args, in either
+// "-n x", "--namespace x" or "--namespace=x" form.
+func namespaceOf(args []string) (string, bool) {
+	for i, a := range args {
+		if v, ok := strings.CutPrefix(a, "--namespace="); ok {
+			return v, v != ""
+		}
+		if a == "-n" || a == "--namespace" {
+			if i+1 < len(args) {
+				return args[i+1], true
+			}
+		}
+	}
+	return "", false
+}
+
 // Guard is a single-kubectl/helm path bound to one bed.
 type Guard struct {
 	kubectlPath string
@@ -42,6 +83,7 @@ type Guard struct {
 	kubeconfig  string
 	context     string
 	verbs       map[string]bool
+	ownership   Ownership
 }
 
 // New builds a Guard bound to a bed's private kubeconfig and context.
@@ -55,6 +97,13 @@ func New(kubeconfig, context string) *Guard {
 	}
 }
 
+// WithOwnership attaches an ownership checker. Without one, every write verb is
+// refused: ownership cannot be proven, so nothing is written.
+func (g *Guard) WithOwnership(o Ownership) *Guard {
+	g.ownership = o
+	return g
+}
+
 // Kubeconfig returns the private kubeconfig path the guard injects.
 func (g *Guard) Kubeconfig() string { return g.kubeconfig }
 
@@ -64,8 +113,35 @@ func (g *Guard) Kubectl(ctx context.Context, args ...string) ([]byte, error) {
 	if err := g.check(args); err != nil {
 		return nil, err
 	}
+	if err := g.checkOwnership(ctx, args); err != nil {
+		return nil, err
+	}
 	full := append(g.targetingFlags(), args...)
 	return g.run(ctx, g.kubectlPath, full...)
+}
+
+// checkOwnership refuses a write that is not confined to a namespace owned by
+// the run. A write with no explicit namespace, or with no ownership checker
+// configured, is refused: ownership cannot be proven.
+func (g *Guard) checkOwnership(ctx context.Context, args []string) error {
+	if !isWrite(args) {
+		return nil
+	}
+	ns, ok := namespaceOf(args)
+	if !ok {
+		return exitcode.Refusedf("write verb %q needs an explicit namespace", args[0])
+	}
+	if g.ownership == nil {
+		return exitcode.Refusedf("write verb %q refused: no ownership checker is configured", args[0])
+	}
+	owned, err := g.ownership.Owns(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("check ownership of namespace %q: %w", ns, err)
+	}
+	if !owned {
+		return exitcode.Refusedf("namespace %q is not owned by this run", ns)
+	}
+	return nil
 }
 
 // Helm runs helm with the guard's own targeting flags prepended. helm's target

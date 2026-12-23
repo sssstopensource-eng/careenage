@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/forrestthomas/drydock/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/exitcode"
 )
 
 func TestRefusesCallerSuppliedTargetingFlags(t *testing.T) {

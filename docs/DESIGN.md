@@ -43,11 +43,22 @@ outside `internal/execx`.
 ### A verb allowlist
 
 Tools that write into real-looking namespaces may only use get, apply,
-server-side dry-run, rollout, exec and logs, and only into namespaces labelled as
-owned by the run.
+server-side dry-run, rollout, exec and logs.
 
 *Why:* the wrapper owns the target; a tool should not be able to delete inside a
 cluster even by accident. A clean start means destroy and recreate the bed.
+
+### A write is confined to an owned namespace
+
+A write verb (apply, create, patch, label, annotate, scale, exec, and the
+mutating rollout subcommands) must name an explicit namespace, and that namespace
+must carry the run-id label with this run's value. A write with no explicit
+namespace, or with no ownership checker wired up, is refused.
+
+*Why:* the verb allowlist says *what* may run; ownership says *where* it may
+land. Without it, an `apply` could touch a real-looking namespace that is not the
+bed's. Refusing when ownership cannot be proven — rather than allowing by default
+— is the same fail-closed rule as everywhere else.
 
 ### Environment scrubbing
 
@@ -88,3 +99,20 @@ is belt-and-braces on top of the flag refusal.
 Guard, lifecycle and probe code lives once, in the core. Beds are data and
 replays are plugins. If a new bed or replay needs code copied from another, that
 code moves into the core.
+
+**Beds are data.** A bed is a declarative spec file (topology: nodes, zones,
+taints, the Kubernetes minor, whether to mirror the registry). Org-specific
+values — registry host, account ID, region — never appear in a bed spec; they
+come from the org config. A declaration this version cannot honour is refused at
+load time rather than silently ignored, so a declared feature is never a no-op.
+
+**The substrate is a seam.** The core talks to a cluster only through a small
+`Substrate` interface (create, destroy, kubeconfig, identity) that leaks no
+kind-specific types. Every guard is written against the interface, so a different
+backend could be added without touching them.
+
+**The emulator is a seam.** Checks never talk to the emulator directly; they go
+through an interface that owns the endpoint, the dummy credentials and the image
+digest. Because floci silently ignores a mis-spelled enforcement flag, the seam
+confirms enforcement by reading floci's own startup banner rather than trusting
+the flag it sent.

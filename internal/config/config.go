@@ -1,6 +1,6 @@
 // Package config loads the org config file: every value that is specific to an
 // adopter's organisation. No org-specific string may appear anywhere in the
-// drydock source; it all comes from here.
+// careenage source; it all comes from here.
 //
 // The repo ships configs/example-org.yaml for a fictional org, and the test
 // suite runs against it.
@@ -19,7 +19,7 @@ import (
 type Config struct {
 	// Org is a short identifier used in resource names.
 	Org string `yaml:"org"`
-	// LabelDomain prefixes every label drydock writes, e.g.
+	// LabelDomain prefixes every label careenage writes, e.g.
 	// "example.com" yields "example.com/run-id".
 	LabelDomain string `yaml:"labelDomain"`
 	// RegistryHost is the production registry host that values files name
@@ -59,7 +59,7 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
-// Validate enforces the fields drydock cannot run without.
+// Validate enforces the fields careenage cannot run without.
 func (c *Config) Validate() error {
 	required := map[string]string{
 		"org":          c.Org,
@@ -79,7 +79,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// RunLabel returns the fully-qualified label key for a drydock-owned label,
+// RunLabel returns the fully-qualified label key for a careenage-owned label,
 // e.g. RunLabel("run-id") == "example.com/run-id".
 func (c *Config) RunLabel(name string) string {
 	return c.LabelDomain + "/" + name

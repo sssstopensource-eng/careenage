@@ -1,0 +1,46 @@
+# Example bed spec for the fictional "acme" org.
+#
+# A bed spec describes topology only. Org-specific values (registry host,
+# account ID, region) come from the org config, not here.
+
+name: platform
+
+kubernetes:
+  minor: "1.37"
+
+nodes:
+  # Exactly one control-plane node. schedulable: true removes the
+  # control-plane NoSchedule taint, so workloads can land there.
+  - role: control-plane
+    count: 1
+    schedulable: true
+
+  # Workers, spread across zones round-robin.
+  - role: worker
+    count: 2
+    zones: [a, b]
+
+  # A tainted worker, for a workload that tolerates the taint.
+  # - role: worker
+  #   count: 1
+  #   taints:
+  #     - key: dedicated
+  #       value: platform
+  #       effect: NoSchedule
+
+  # KWOK nodes reproduce production topology cheaply. Not supported until
+  # milestone 6; declaring one is refused rather than silently ignored.
+  # - role: kwok
+  #   count: 3
+  #   zones: [c]
+
+registries:
+  # Run a local registry mirroring the org config's registryHost, so values
+  # files naming that host apply unchanged.
+  mirror: true
+
+emulator:
+  # Pin by digest before relying on fidelity; the registry records this string.
+  image: floci/floci:latest
+
+addons: []

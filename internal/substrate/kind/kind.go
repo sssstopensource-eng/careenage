@@ -19,8 +19,13 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/forrestthomas/drydock/internal/substrate"
+	"github.com/forrestthomas/careenage/internal/execx"
+	"github.com/forrestthomas/careenage/internal/substrate"
 )
+
+// kindNetwork is the docker network kind attaches nodes to. A local registry
+// attached to it is reachable from the nodes by container name.
+const kindNetwork = "kind"
 
 // Substrate is a kind-backed substrate.
 type Substrate struct {
@@ -57,7 +62,9 @@ func (s *Substrate) Exists(_ context.Context, name string) (bool, error) {
 	return false, nil
 }
 
-// Create builds the cluster and returns its live identity.
+// Create builds the cluster and returns its live identity. If the spec asks for
+// a registry mirror, a local registry is started first and every node's
+// containerd is pointed at it for the production host.
 func (s *Substrate) Create(ctx context.Context, spec substrate.Spec) (substrate.Identity, error) {
 	if spec.Name == "" {
 		return substrate.Identity{}, fmt.Errorf("bed spec has no name")
@@ -69,11 +76,21 @@ func (s *Substrate) Create(ctx context.Context, spec substrate.Spec) (substrate.
 	if want := minorOfImage(image); want != "" && spec.Minor != "" && want != spec.Minor {
 		return substrate.Identity{}, fmt.Errorf("node image %q is minor %s, bed declares %s", image, want, spec.Minor)
 	}
+
+	mirrorEndpoint := ""
+	if spec.RegistryMirror != nil && spec.RegistryMirror.Host != "" {
+		var err error
+		mirrorEndpoint, err = s.startRegistry(ctx, spec.Name)
+		if err != nil {
+			return substrate.Identity{}, err
+		}
+	}
+
 	kcPath, err := s.KubeconfigPath(ctx, spec.Name)
 	if err != nil {
 		return substrate.Identity{}, err
 	}
-	cfg := buildConfig(spec, image)
+	cfg := buildConfig(spec, image, mirrorEndpoint)
 	err = s.provider.Create(spec.Name,
 		cluster.CreateWithV1Alpha4Config(cfg),
 		cluster.CreateWithNodeImage(image),
@@ -86,12 +103,14 @@ func (s *Substrate) Create(ctx context.Context, spec substrate.Spec) (substrate.
 	return s.Identity(ctx, spec.Name)
 }
 
-// Destroy removes the cluster and its private kubeconfig.
+// Destroy removes the cluster, its private kubeconfig, and any registry mirror.
 func (s *Substrate) Destroy(ctx context.Context, name string) error {
 	kcPath, _ := s.KubeconfigPath(ctx, name)
 	if err := s.provider.Delete(name, kcPath); err != nil {
 		return fmt.Errorf("kind delete %s: %w", name, err)
 	}
+	// Best effort: the registry is a side container, not part of the cluster.
+	_, _ = execx.Command(ctx, "docker", "rm", "-f", registryContainer(name))
 	return nil
 }
 
@@ -139,32 +158,75 @@ func (s *Substrate) nodeNames(name string) ([]string, error) {
 	return out, nil
 }
 
+// startRegistry runs a local registry on the kind network and returns the
+// endpoint nodes should use for the production host.
+func (s *Substrate) startRegistry(ctx context.Context, bedName string) (string, error) {
+	container := registryContainer(bedName)
+	if _, err := execx.Command(ctx, "docker", "run", "-d", "--rm",
+		"--name", container,
+		"--network", kindNetwork,
+		"registry:2"); err != nil {
+		return "", fmt.Errorf("start registry mirror: %w", err)
+	}
+	return container + ":5000", nil
+}
+
+func registryContainer(bedName string) string { return bedName + "-registry" }
+
 // buildConfig translates a neutral bed spec into a kind cluster config.
-func buildConfig(spec substrate.Spec, image string) *v1alpha4.Cluster {
+func buildConfig(spec substrate.Spec, image, mirrorEndpoint string) *v1alpha4.Cluster {
 	cfg := &v1alpha4.Cluster{
 		TypeMeta: v1alpha4.TypeMeta{
 			Kind:       "Cluster",
 			APIVersion: "kind.x-k8s.io/v1alpha4",
 		},
 	}
-	cp := v1alpha4.Node{Role: v1alpha4.ControlPlaneRole, Image: image}
-	if spec.ControlPlaneSchedulable {
-		// Remove the control-plane NoSchedule taint so workloads can land there.
-		cp.KubeadmConfigPatches = append(cp.KubeadmConfigPatches,
-			"kind: InitConfiguration\nnodeRegistration:\n  taints: []\n")
-	}
-	cfg.Nodes = append(cfg.Nodes, cp)
-
-	for i := 0; i < spec.Workers; i++ {
-		w := v1alpha4.Node{Role: v1alpha4.WorkerRole, Image: image}
-		if len(spec.Zones) > 0 {
-			w.Labels = map[string]string{
-				"topology.kubernetes.io/zone": spec.Zones[i%len(spec.Zones)],
+	for _, n := range spec.Nodes {
+		kn := v1alpha4.Node{Image: image}
+		switch n.Role {
+		case substrate.RoleControlPlane:
+			kn.Role = v1alpha4.ControlPlaneRole
+			if n.Schedulable {
+				// Remove the control-plane NoSchedule taint.
+				kn.KubeadmConfigPatches = append(kn.KubeadmConfigPatches,
+					"kind: InitConfiguration\nnodeRegistration:\n  taints: []\n")
+			} else if len(n.Taints) > 0 {
+				kn.KubeadmConfigPatches = append(kn.KubeadmConfigPatches, taintsPatch("InitConfiguration", n.Taints))
+			}
+		case substrate.RoleWorker:
+			kn.Role = v1alpha4.WorkerRole
+			if len(n.Taints) > 0 {
+				kn.KubeadmConfigPatches = append(kn.KubeadmConfigPatches, taintsPatch("JoinConfiguration", n.Taints))
 			}
 		}
-		cfg.Nodes = append(cfg.Nodes, w)
+		if n.Zone != "" {
+			kn.Labels = map[string]string{"topology.kubernetes.io/zone": n.Zone}
+		}
+		cfg.Nodes = append(cfg.Nodes, kn)
+	}
+	if mirrorEndpoint != "" && spec.RegistryMirror != nil {
+		cfg.ContainerdConfigPatches = append(cfg.ContainerdConfigPatches,
+			containerdMirrorPatch(spec.RegistryMirror.Host, mirrorEndpoint))
 	}
 	return cfg
+}
+
+// taintsPatch builds a kubeadm config patch that applies taints to a node.
+func taintsPatch(kind string, taints []substrate.Taint) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "kind: %s\nnodeRegistration:\n  taints:\n", kind)
+	for _, t := range taints {
+		fmt.Fprintf(&b, "    - key: %s\n      value: %s\n      effect: %s\n", t.Key, t.Value, t.Effect)
+	}
+	return b.String()
+}
+
+// containerdMirrorPatch points containerd at a local registry for the production
+// host, so values files naming that host apply unchanged.
+func containerdMirrorPatch(host, endpoint string) string {
+	return fmt.Sprintf(
+		"[plugins.\"io.containerd.grpc.v1.cri\".registry.mirrors.%q]\n  endpoint = [%q]\n",
+		host, "http://"+endpoint)
 }
 
 // minorOfImage extracts "1.37" from "kindest/node:v1.37.0@sha256:...".

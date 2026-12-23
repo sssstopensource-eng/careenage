@@ -1,12 +1,12 @@
 # Example org config for a fictional organisation, "Acme".
 #
-# Every org-specific value drydock needs lives here. Copy this file, replace the
+# Every org-specific value careenage needs lives here. Copy this file, replace the
 # values, and pass it with --config. Nothing in this file is secret: credentials
 # are always the emulator's dummy pair.
 
 org: acme
 
-# Labels drydock writes are namespaced under this domain, e.g.
+# Labels careenage writes are namespaced under this domain, e.g.
 # "platform.acme.example/run-id". Pick a domain you control.
 labelDomain: platform.acme.example
 
@@ -19,7 +19,7 @@ registryHost: registry.acme.example
 accountID: "111122223333"
 region: us-east-1
 
-# Git URLs for the repos drydock reads refs from. Keys are logical names.
+# Git URLs for the repos careenage reads refs from. Keys are logical names.
 repoURLs:
   infra: https://github.com/acme/infra.git
   platform: https://github.com/acme/platform.git
@@ -31,7 +31,7 @@ environments:
   - prod
 
 # The ONLY real kubeconfig contexts the `snapshot` command may read. Empty means
-# drydock cannot touch a real cluster at all. Snapshot never reads Secrets, pod
+# careenage cannot touch a real cluster at all. Snapshot never reads Secrets, pod
 # specs or logs.
 readOnlyContexts:
   - acme-staging-admin

@@ -1,4 +1,4 @@
-module github.com/forrestthomas/drydock
+module github.com/forrestthomas/careenage
 
 go 1.27.5
 

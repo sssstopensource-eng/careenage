@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forrestthomas/drydock/internal/emulator"
-	"github.com/forrestthomas/drydock/internal/execx"
+	"github.com/forrestthomas/careenage/internal/emulator"
+	"github.com/forrestthomas/careenage/internal/execx"
 )
 
 const (
@@ -48,15 +48,19 @@ type Emulator struct {
 }
 
 // New describes a floci instance for a bed. hostPort is the loopback port the
-// host uses; the in-cluster endpoint always uses the container name.
-func New(bedName string, hostPort int, accountID, region string) *Emulator {
+// host uses; the in-cluster endpoint always uses the container name. image is
+// the pinned emulator image; empty means the default.
+func New(bedName string, hostPort int, accountID, region, image string) *Emulator {
+	if image == "" {
+		image = Image
+	}
 	return &Emulator{
 		bedName:   bedName,
 		container: bedName + "-floci",
 		hostPort:  hostPort,
 		accountID: accountID,
 		region:    region,
-		image:     Image,
+		image:     image,
 	}
 }
 

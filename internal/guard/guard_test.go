@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/forrestthomas/drydock/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/exitcode"
 )
 
 func TestRunIDUniqueAndHex(t *testing.T) {

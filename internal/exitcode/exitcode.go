@@ -1,5 +1,5 @@
 // Package exitcode defines the single exit-code contract shared by every tool,
-// replay and CI adapter in drydock.
+// replay and CI adapter in careenage.
 //
 // Only Pass and Fail count as proof that a check actually ran. Every other code
 // means the run did not produce a usable verdict.
@@ -7,7 +7,7 @@ package exitcode
 
 import "fmt"
 
-// Code is the process exit status returned by every drydock command.
+// Code is the process exit status returned by every careenage command.
 type Code int
 
 const (
@@ -21,7 +21,7 @@ const (
 	// Transient: a download failed. This is the only code CI is allowed to
 	// retry automatically.
 	Transient Code = 3
-	// Refused: drydock declined to run because the target was wrong, the
+	// Refused: careenage declined to run because the target was wrong, the
 	// Kubernetes minor was unexpected, or the input was unsafe. Nothing ran.
 	Refused Code = 4
 )

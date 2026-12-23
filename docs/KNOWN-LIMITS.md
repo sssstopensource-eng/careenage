@@ -18,3 +18,10 @@ ones that affect a check.
 - **Docker VM memory caps concurrent beds.** Report it rather than letting a bed
   get OOM-killed.
 - **A sleeping host pauses runs.**
+- **The registry mirror is a plain registry, not a proxy.** When a bed enables
+  `registries.mirror`, containerd is pointed at a local registry for the
+  production host, but images must be pushed into it under that host's path; it
+  does not transparently proxy pulls.
+- **Not yet built (declared but not honoured):** KWOK nodes (milestone 6),
+  add-ons, and emulator IAM users/policies (milestone 2). Declaring a KWOK node
+  is refused at load time rather than silently ignored.

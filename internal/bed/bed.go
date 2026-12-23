@@ -20,15 +20,15 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/forrestthomas/drydock/internal/emulator"
-	"github.com/forrestthomas/drydock/internal/emulator/floci"
-	"github.com/forrestthomas/drydock/internal/execx"
-	"github.com/forrestthomas/drydock/internal/guard"
-	"github.com/forrestthomas/drydock/internal/substrate"
+	"github.com/forrestthomas/careenage/internal/emulator"
+	"github.com/forrestthomas/careenage/internal/emulator/floci"
+	"github.com/forrestthomas/careenage/internal/execx"
+	"github.com/forrestthomas/careenage/internal/guard"
+	"github.com/forrestthomas/careenage/internal/substrate"
 )
 
-// SystemNamespace is the drydock-owned namespace the run ID is written into.
-const SystemNamespace = "drydock-system"
+// SystemNamespace is the careenage-owned namespace the run ID is written into.
+const SystemNamespace = "careenage-system"
 
 // Config describes the bed to bring up.
 type Config struct {
@@ -41,6 +41,9 @@ type Config struct {
 	// AccountID and Region configure the emulator.
 	AccountID string
 	Region    string
+	// EmulatorImage is the emulator image, pinned by digest. Empty means the
+	// emulator's own default.
+	EmulatorImage string
 	// StateDir is the 0700 directory the run identity is stored under. It must
 	// live outside any git repo.
 	StateDir string
@@ -122,7 +125,7 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 	if err != nil {
 		return nil, err
 	}
-	em := floci.New(cfg.Name, port, cfg.AccountID, cfg.Region)
+	em := floci.New(cfg.Name, port, cfg.AccountID, cfg.Region, cfg.EmulatorImage)
 	if err := em.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -131,7 +134,7 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		Name:           cfg.Name,
 		Identity:       identity,
 		Emulator:       em,
-		Guard:          execx.New(kcPath, "kind-"+cfg.Name),
+		Guard:          execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID}),
 		substrate:      sub,
 		kubeconfigPath: kcPath,
 		clientset:      cs,
@@ -164,14 +167,33 @@ func Load(ctx context.Context, cfg Config) (*Bed, error) {
 	return &Bed{
 		Name:           cfg.Name,
 		Identity:       identity,
-		Emulator:       floci.New(cfg.Name, port, cfg.AccountID, cfg.Region),
-		Guard:          execx.New(kcPath, "kind-"+cfg.Name),
+		Emulator:       floci.New(cfg.Name, port, cfg.AccountID, cfg.Region, cfg.EmulatorImage),
+		Guard:          execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID}),
 		substrate:      sub,
 		kubeconfigPath: kcPath,
 		clientset:      cs,
 		identityPath:   identityPath,
 		allowedHosts:   cfg.AllowedHosts,
 	}, nil
+}
+
+// namespaceOwnership reports whether a namespace is owned by this run: it
+// carries the run-id label with the run's value.
+type namespaceOwnership struct {
+	cs       *kubernetes.Clientset
+	labelKey string
+	runID    string
+}
+
+func (o namespaceOwnership) Owns(ctx context.Context, namespace string) (bool, error) {
+	ns, err := o.cs.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read namespace %s: %w", namespace, err)
+	}
+	return ns.Labels[o.labelKey] == o.runID, nil
 }
 
 // Verify runs the four-point guard against the live cluster. It returns a
@@ -225,7 +247,7 @@ func writeRunID(ctx context.Context, cs *kubernetes.Clientset, labelDomain strin
 	}
 	_, err = cs.CoreV1().ConfigMaps(SystemNamespace).Create(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   "drydock-run-identity",
+			Name:   "careenage-run-identity",
 			Labels: map[string]string{label: id.RunID},
 		},
 		Data: map[string]string{"runID": id.RunID, "bed": id.BedName},

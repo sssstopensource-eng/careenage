@@ -1,8 +1,8 @@
 package bed
 
 import (
-	"github.com/forrestthomas/drydock/internal/substrate"
-	kindsub "github.com/forrestthomas/drydock/internal/substrate/kind"
+	"github.com/forrestthomas/careenage/internal/substrate"
+	kindsub "github.com/forrestthomas/careenage/internal/substrate/kind"
 )
 
 // kindSubstrate is split out so the import of the kind package stays in one

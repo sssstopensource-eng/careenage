@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"sort"
 
-	"github.com/forrestthomas/drydock/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/exitcode"
 )
 
 var errNoHost = errors.New("no host in server URL")

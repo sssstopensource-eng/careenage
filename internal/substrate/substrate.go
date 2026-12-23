@@ -8,26 +8,50 @@ package substrate
 
 import "context"
 
+// Node roles.
+const (
+	RoleControlPlane = "control-plane"
+	RoleWorker       = "worker"
+)
+
 // Spec is the neutral, substrate-independent description of a bed's cluster.
-// It is data: the bed lifecycle reads it, the substrate translates it.
+// It is the fully-expanded form of a declarative bed spec: the bed package
+// expands counts and defaults before handing it to a substrate.
 type Spec struct {
 	// Name is the bed name; it is also the cluster name.
 	Name string
 	// Minor is the Kubernetes minor to build, e.g. "1.37". kind creates each
 	// minor fresh; there is no in-place control-plane upgrade.
 	Minor string
-	// ControlPlaneSchedulable lets a worker workload land on the control
-	// plane, matching environments that schedule there.
-	ControlPlaneSchedulable bool
-	// Workers is the number of worker nodes (excluding the control plane).
-	Workers int
-	// Zones are node zone labels to spread across, e.g. ["a", "b", "c"].
-	Zones []string
-	// NodeImage is the node image, pinned by digest.
+	// Nodes is the explicit node list, in order. Exactly one control-plane
+	// node is expected in v1.
+	Nodes []Node
+	// NodeImage is the node image, pinned by digest. Empty means the
+	// substrate's own pinned default.
 	NodeImage string
 	// RegistryMirror, when set, runs a local registry that mirrors Host so that
 	// values files naming the production host apply unchanged.
 	RegistryMirror *RegistryMirror
+}
+
+// Node is one node in a bed's cluster.
+type Node struct {
+	// Role is RoleControlPlane or RoleWorker.
+	Role string
+	// Zone, when set, is applied as the topology.kubernetes.io/zone label.
+	Zone string
+	// Taints are applied to the node.
+	Taints []Taint
+	// Schedulable removes the control-plane NoSchedule taint. It is only
+	// meaningful for a control-plane node.
+	Schedulable bool
+}
+
+// Taint is a node taint.
+type Taint struct {
+	Key    string
+	Value  string
+	Effect string
 }
 
 // RegistryMirror describes the local registry that stands in for the production

@@ -1,4 +1,4 @@
-// Package emulator is the thin seam between drydock and the AWS emulator.
+// Package emulator is the thin seam between careenage and the AWS emulator.
 //
 // Checks never talk to the emulator directly: they go through this interface,
 // which owns the endpoint, the dummy credentials, the IAM users and policies,
