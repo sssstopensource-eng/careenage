@@ -69,6 +69,17 @@ func Refusedf(format string, a ...any) *Error {
 	return &Error{Code: Refused, Err: fmt.Errorf(format, a...)}
 }
 
+// Invalidf reports a run that produced no verdict at all: zero samples, an empty
+// input set, or a webhook that was never called.
+//
+// It maps to Baseline (2) because no other code in the contract fits: nothing
+// passed, nothing failed, and nothing was refused. It is emphatically not a
+// pass, and it is not a failure of the change either, so CI must not read it as
+// a green run.
+func Invalidf(format string, a ...any) *Error {
+	return &Error{Code: Baseline, Err: fmt.Errorf("RUN INVALID: "+format, a...)}
+}
+
 // Transientf builds a Transient error with a formatted message. It is for a
 // failure that says nothing about the code under test, such as a download that
 // did not complete, and which CI may therefore retry.

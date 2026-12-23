@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/forrestthomas/careenage/internal/bed"
 	"github.com/forrestthomas/careenage/internal/bedspec"
 	"github.com/forrestthomas/careenage/internal/config"
 	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/policy"
 	"github.com/forrestthomas/careenage/internal/tools"
 )
 
@@ -38,6 +40,8 @@ func run(args []string) exitcode.Code {
 		err = runKubectl(ctx, args[1:])
 	case "tools":
 		err = runTools(ctx, args[1:])
+	case "policy":
+		err = runPolicy(ctx, args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return exitcode.Pass
@@ -151,6 +155,91 @@ func runKubectl(ctx context.Context, args []string) error {
 	}
 	_, _ = os.Stdout.Write(out)
 	return nil
+}
+
+// runPolicy runs the admission-policy layer without a cluster.
+//
+// `test` drives the value grid through the reference evaluator, the compiled
+// rego (gator) and the compiled Kyverno policy (the Kyverno CLI): three
+// translations of one rule set, one set of hand-written expectations. `grid`
+// writes the grid as manifests so a caller that is not Go can drive the SAME
+// cases through a live API server.
+func runPolicy(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return exitcode.Refusedf("policy needs a subcommand: test or grid")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("policy "+sub, flag.ContinueOnError)
+	configPath := fs.String("config", "", "path to the org config file")
+	dir := fs.String("dir", "", "directory to write the grid into (grid)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+	switch sub {
+	case "test":
+		if *configPath == "" {
+			return exitcode.Refusedf("--config is required")
+		}
+		cfg, err := config.Load(*configPath)
+		if err != nil {
+			return err
+		}
+		params := policy.Params{RegistryHost: cfg.RegistryHost}
+		gatorBin, err := tools.Ensure(ctx, "gator")
+		if err != nil {
+			return err
+		}
+		kyvernoBin, err := tools.Ensure(ctx, "kyverno")
+		if err != nil {
+			return err
+		}
+		results, err := policy.RunOffline(ctx, policy.OfflineConfig{GatorBin: gatorBin, KyvernoBin: kyvernoBin}, policy.Rules(), params)
+		if err != nil {
+			return err
+		}
+		failed, invalid := false, false
+		for _, r := range results {
+			fmt.Println(r.Summary())
+			if len(r.Failures) > 0 {
+				failed = true
+				fmt.Fprintln(os.Stderr, r.Evidence)
+			}
+			if r.Cases == 0 {
+				invalid = true
+			}
+		}
+		if failed {
+			return fmt.Errorf("policy test: at least one engine disagreed with the grid")
+		}
+		if invalid {
+			return exitcode.Invalidf("policy test: an engine produced no verdict for any case")
+		}
+		return nil
+	case "grid":
+		path := *dir
+		if path == "" {
+			var err error
+			path, err = os.MkdirTemp("", "careenage-grid-")
+			if err != nil {
+				return fmt.Errorf("create grid dir: %w", err)
+			}
+		}
+		cases, err := policy.WriteGrid(path)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d cases written to %s\n", len(cases), path)
+		for _, c := range cases {
+			verdict := "admitted"
+			if !c.Admitted {
+				verdict = "denied by " + strings.Join(c.Rules, ", ")
+			}
+			fmt.Printf("  %-26s %s\n", c.Name, verdict)
+		}
+		return nil
+	default:
+		return exitcode.Refusedf("unknown policy subcommand %q", sub)
+	}
 }
 
 // runTools installs the pinned external binaries careenage runs: gator and the
@@ -287,6 +376,7 @@ Usage:
   careenage verify   --config ORG.yaml --name NAME
   careenage kubectl  --config ORG.yaml --name NAME [kubectl args...]
   careenage tools    install|list [TOOL...]
+  careenage policy   test --config ORG.yaml | grid [--dir DIR]
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)
