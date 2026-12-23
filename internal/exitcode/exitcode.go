@@ -69,6 +69,13 @@ func Refusedf(format string, a ...any) *Error {
 	return &Error{Code: Refused, Err: fmt.Errorf(format, a...)}
 }
 
+// Transientf builds a Transient error with a formatted message. It is for a
+// failure that says nothing about the code under test, such as a download that
+// did not complete, and which CI may therefore retry.
+func Transientf(format string, a ...any) *Error {
+	return &Error{Code: Transient, Err: fmt.Errorf(format, a...)}
+}
+
 // CodeOf extracts the exit code carried by err, defaulting to Fail for a plain
 // error and Pass for nil.
 func CodeOf(err error) Code {

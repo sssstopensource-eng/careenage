@@ -15,6 +15,7 @@ import (
 	"github.com/forrestthomas/careenage/internal/config"
 	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/tools"
 )
 
 func main() {
@@ -35,6 +36,8 @@ func run(args []string) exitcode.Code {
 		err = runVerify(ctx, args[1:])
 	case "kubectl":
 		err = runKubectl(ctx, args[1:])
+	case "tools":
+		err = runTools(ctx, args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return exitcode.Pass
@@ -150,6 +153,55 @@ func runKubectl(ctx context.Context, args []string) error {
 	return nil
 }
 
+// runTools installs the pinned external binaries careenage runs: gator and the
+// Kyverno CLI (offline policy tests) and Chainsaw (declarative assertions).
+// Each is verified against its SHA-256 pin before it is kept, and cached outside
+// the repo, so no tool ever runs from an artifact nobody checked.
+func runTools(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return exitcode.Refusedf("tools needs a subcommand: install or list")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("tools "+sub, flag.ContinueOnError)
+	if err := fs.Parse(args[1:]); err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+	switch sub {
+	case "install":
+		names := fs.Args()
+		if len(names) == 0 {
+			names = tools.Names()
+		}
+		for _, n := range names {
+			path, err := tools.Ensure(ctx, n)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s\n", path)
+		}
+		return nil
+	case "list":
+		for _, n := range tools.Names() {
+			pin, err := tools.PinFor(n)
+			if err != nil {
+				return err
+			}
+			ok, err := tools.Status(n)
+			if err != nil {
+				return err
+			}
+			state := "missing"
+			if ok {
+				state = "verified"
+			}
+			fmt.Printf("%-9s %-8s %-9s %s\n", pin.Name, pin.Version, state, tools.Path(pin.Name, pin.Version))
+		}
+		return nil
+	default:
+		return exitcode.Refusedf("unknown tools subcommand %q", sub)
+	}
+}
+
 // commonFlags are shared by every subcommand.
 type commonFlags struct {
 	configPath string
@@ -234,6 +286,7 @@ Usage:
   careenage bed down --config ORG.yaml --name NAME
   careenage verify   --config ORG.yaml --name NAME
   careenage kubectl  --config ORG.yaml --name NAME [kubectl args...]
+  careenage tools    install|list [TOOL...]
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)
