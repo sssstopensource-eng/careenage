@@ -69,7 +69,7 @@ var NewSubstrate = func(kubeconfigDir string) substrate.Substrate {
 
 // Up brings the bed up: create the cluster, write the run ID into it, save the
 // local identity (0600), then start the emulator.
-func Up(ctx context.Context, cfg Config) (*Bed, error) {
+func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 	if cfg.Name == "" {
 		return nil, fmt.Errorf("bed has no name")
 	}
@@ -88,6 +88,14 @@ func Up(ctx context.Context, cfg Config) (*Bed, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A bed is all-or-nothing: if anything after the cluster exists fails, the
+	// cluster is destroyed so no half-built bed is left behind. A clean start is
+	// always destroy-and-recreate, never a repair.
+	defer func() {
+		if retErr != nil {
+			_ = sub.Destroy(ctx, cfg.Name)
+		}
+	}()
 
 	identity, err := guard.New(cfg.Name, id.Minor, cfg.LabelDomain+"/run-id", id.Nodes)
 	if err != nil {

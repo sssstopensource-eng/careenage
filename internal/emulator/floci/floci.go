@@ -31,6 +31,7 @@ const (
 	ContainerPort = 4566
 	// enforcementBanner is what floci prints when policy enforcement is active.
 	// If this is absent, enforcement is off regardless of the flag we sent.
+	// floci aligns the banner into columns, so matching normalises whitespace.
 	enforcementBanner = "IAM: policy enforcement enabled"
 	// kindNetwork is the docker network kind attaches nodes to.
 	kindNetwork = "kind"
@@ -112,7 +113,16 @@ func (e *Emulator) EnforcementEnabled(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read floci logs: %w", err)
 	}
-	return strings.Contains(string(out), enforcementBanner), nil
+	return enforcementFromLogs(string(out)), nil
+}
+
+// enforcementFromLogs reports whether floci's log confirms policy enforcement.
+// floci pads the banner into aligned columns ("IAM:       policy enforcement
+// enabled"), so whitespace is normalised before matching; a mis-spelled or
+// absent banner yields false, never a false pass.
+func enforcementFromLogs(logs string) bool {
+	normalised := strings.Join(strings.Fields(logs), " ")
+	return strings.Contains(normalised, enforcementBanner)
 }
 
 // waitForEnforcement polls until the banner appears or the deadline passes.
