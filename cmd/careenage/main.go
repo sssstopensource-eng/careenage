@@ -13,6 +13,7 @@ import (
 	"github.com/forrestthomas/careenage/internal/bed"
 	"github.com/forrestthomas/careenage/internal/bedspec"
 	"github.com/forrestthomas/careenage/internal/config"
+	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/exitcode"
 )
 
@@ -190,6 +191,17 @@ func (c *commonFlags) load() (*resolved, error) {
 func (r *resolved) bedConfig(spec *bedspec.Spec, name string) bed.Config {
 	expanded := spec.Expand(r.cfg.RegistryHost)
 	expanded.Name = name
+	var users []bed.ScopedUser
+	for _, u := range spec.Emulator.IAM.Users {
+		users = append(users, bed.ScopedUser{
+			User:   emulator.IAMUser{Name: u.Name, PolicyName: u.Policy.Name},
+			Policy: emulator.IAMPolicy{Name: u.Policy.Name, Document: u.Policy.Document},
+		})
+	}
+	var adns []bed.Addon
+	for _, a := range spec.Addons {
+		adns = append(adns, bed.Addon{Name: a.Name, Credentials: a.Credentials})
+	}
 	return bed.Config{
 		Name:          name,
 		Spec:          expanded,
@@ -197,6 +209,8 @@ func (r *resolved) bedConfig(spec *bedspec.Spec, name string) bed.Config {
 		AccountID:     r.cfg.AccountID,
 		Region:        r.cfg.Region,
 		EmulatorImage: spec.Emulator.Image,
+		IAMUsers:      users,
+		Addons:        adns,
 		StateDir:      r.state,
 	}
 }

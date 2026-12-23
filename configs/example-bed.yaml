@@ -42,5 +42,23 @@ registries:
 emulator:
   # Pin by digest before relying on fidelity; the registry records this string.
   image: floci/floci:latest
+  iam:
+    # Scoped identities the emulator creates. Each user gets ONLY the policy
+    # below, so it is denied outside that grant.
+    users:
+      - name: sqs-controller
+        policy:
+          name: sqs-controller
+          # Service-scoped: the SQS controller may use SQS and nothing else.
+          document: |
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["sqs:*"],"Resource":"*"}]}
 
-addons: []
+addons:
+  # Controllers pointed at the emulator. Each is installed into the run-owned
+  # namespace and mounts a credentials Secret created from the emulator's IAM.
+  - name: ack-s3
+  - name: ack-sqs
+    # Run the SQS controller as the scoped user above, not as the deployer.
+    credentials: sqs-controller
+  - name: ack-iam
+  - name: kro

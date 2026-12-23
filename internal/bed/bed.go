@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/forrestthomas/careenage/internal/addons"
 	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/emulator/floci"
 	"github.com/forrestthomas/careenage/internal/execx"
@@ -44,6 +45,12 @@ type Config struct {
 	// EmulatorImage is the emulator image, pinned by digest. Empty means the
 	// emulator's own default.
 	EmulatorImage string
+	// IAMUsers are the scoped identities to provision in the emulator. Each
+	// gets a policy attached and an access key, which is written into the
+	// cluster as a Secret a controller can mount.
+	IAMUsers []ScopedUser
+	// Addons are the add-ons to install after the cluster and emulator are up.
+	Addons []Addon
 	// StateDir is the 0700 directory the run identity is stored under. It must
 	// live outside any git repo.
 	StateDir string
@@ -130,11 +137,45 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		return nil, err
 	}
 
+	// The deployer principal is the emulator's own admin identity; give it a
+	// Secret too, so an add-on that declares no scoped user has something to
+	// mount.
+	if err := writeCredsSecret(ctx, cs, deployerUser, em.Credentials()); err != nil {
+		return nil, err
+	}
+	for _, su := range cfg.IAMUsers {
+		creds, err := em.EnsureUser(ctx, su.User, su.Policy)
+		if err != nil {
+			return nil, fmt.Errorf("provision IAM user %s: %w", su.User.Name, err)
+		}
+		if err := writeCredsSecret(ctx, cs, su.User.Name, creds); err != nil {
+			return nil, err
+		}
+	}
+
+	guard := execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID})
+	for _, a := range cfg.Addons {
+		inst, err := addons.For(a.Name)
+		if err != nil {
+			return nil, err
+		}
+		if err := inst.Install(ctx, addons.Env{
+			BedName:           cfg.Name,
+			Endpoint:          em.Endpoint(),
+			Region:            cfg.Region,
+			CredentialsSecret: addonSecretName(a.Credentials),
+			Namespace:         SystemNamespace,
+			Helm:              guard,
+		}); err != nil {
+			return nil, err
+		}
+	}
+
 	return &Bed{
 		Name:           cfg.Name,
 		Identity:       identity,
 		Emulator:       em,
-		Guard:          execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID}),
+		Guard:          guard,
 		substrate:      sub,
 		kubeconfigPath: kcPath,
 		clientset:      cs,
@@ -224,6 +265,59 @@ func (b *Bed) Down(ctx context.Context) error {
 		return emErr
 	}
 	return subErr
+}
+
+// ScopedUser is one scoped emulator identity: a user and the single policy
+// attached to it.
+type ScopedUser struct {
+	User   emulator.IAMUser
+	Policy emulator.IAMPolicy
+}
+
+// Addon is one add-on to install, and the scoped user it runs as.
+type Addon struct {
+	Name string
+	// Credentials is the scoped user name; empty means the deployer principal.
+	Credentials string
+}
+
+// deployerUser is the emulator's own admin identity, used by add-ons that
+// declare no scoped user.
+const deployerUser = "deployer"
+
+// addonSecretName is the Secret name an add-on mounts for its credentials.
+func addonSecretName(credentials string) string {
+	if credentials == "" {
+		credentials = deployerUser
+	}
+	return "careenage-iam-" + credentials
+}
+
+// writeCredsSecret writes a scoped user's access key into the cluster as a
+// Secret, in two shapes: a shared-credentials file under "credentials" (what an
+// ACK controller mounts), and the raw key pair (what a test reads to prove the
+// user is denied outside its grant). The credentials are the emulator's dummy
+// pair, not real secrets.
+func writeCredsSecret(ctx context.Context, cs *kubernetes.Clientset, userName string, creds emulator.Credentials) error {
+	ini := fmt.Sprintf("[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n",
+		creds.AccessKeyID, creds.SecretAccessKey)
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "careenage-iam-" + userName,
+			Namespace: SystemNamespace,
+			Labels:    map[string]string{"careenage/scoped-user": userName},
+		},
+		StringData: map[string]string{
+			"credentials":       ini,
+			"access-key-id":     creds.AccessKeyID,
+			"secret-access-key": creds.SecretAccessKey,
+		},
+	}
+	_, err := cs.CoreV1().Secrets(SystemNamespace).Create(ctx, secret, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("write credentials secret for %s: %w", userName, err)
+	}
+	return nil
 }
 
 // IdentityPath is where a bed's run identity is stored (mode 0600).

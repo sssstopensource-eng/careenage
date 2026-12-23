@@ -18,6 +18,18 @@ func TestLoadExampleBed(t *testing.T) {
 	if !s.Registries.Mirror {
 		t.Error("example bed should enable the registry mirror")
 	}
+	if len(s.Emulator.IAM.Users) != 1 || s.Emulator.IAM.Users[0].Name != "sqs-controller" {
+		t.Fatalf("example bed IAM users = %+v", s.Emulator.IAM.Users)
+	}
+	if s.Emulator.IAM.Users[0].Policy.Name == "" || s.Emulator.IAM.Users[0].Policy.Document == "" {
+		t.Error("scoped user must have a policy name and document")
+	}
+	if len(s.Addons) != 4 {
+		t.Fatalf("example bed addons = %+v", s.Addons)
+	}
+	if s.Addons[1].Name != "ack-sqs" || s.Addons[1].Credentials != "sqs-controller" {
+		t.Errorf("sqs addon should run as the scoped user: %+v", s.Addons[1])
+	}
 }
 
 func TestExpand(t *testing.T) {
@@ -67,6 +79,10 @@ func TestValidateRefusesBadSpecs(t *testing.T) {
 		"kwok refused":      func(s *Spec) { s.Nodes[1].Role = "kwok" },
 		"bad taint effect": func(s *Spec) {
 			s.Nodes[1].Taints = []Taint{{Key: "k", Effect: "Nope"}}
+		},
+		"unknown addon": func(s *Spec) { s.Addons = []Addon{{Name: "ack-ec2"}} },
+		"addon with undeclared credentials": func(s *Spec) {
+			s.Addons = []Addon{{Name: "ack-sqs", Credentials: "nobody"}}
 		},
 	}
 	for name, mutate := range cases {

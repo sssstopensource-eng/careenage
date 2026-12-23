@@ -19,9 +19,15 @@ inspected and repaired before it goes back in.
 
 ## Status
 
-Milestone 1 (guarded bed) is complete and proven green: a declarative bed comes
-up (kind + floci with IAM enforcement on), the guards hold, and the tool refuses
-when pointed at a different cluster. Not ready for adoption yet.
+Milestones 1 and 2 are complete and proven green:
+
+1. **Guarded bed.** A declarative bed comes up (kind + floci with IAM enforcement
+   on), the guards hold, and the tool refuses when pointed at a different cluster.
+2. **Controllers against the emulator.** The ACK controllers (s3, iam, sqs) and
+   kro reconcile against floci, and the SQS controller runs as a scoped emulator
+   user that is denied outside its grant.
+
+Not ready for adoption yet.
 
 ## Layout
 
@@ -37,6 +43,7 @@ internal/substrate        the Substrate interface (create/destroy/kubeconfig/ide
 internal/substrate/kind   the kind implementation (v1)
 internal/emulator         the emulator seam
 internal/emulator/floci   the floci implementation (v1)
+internal/addons           the ACK and kro installers
 internal/bed              bed lifecycle
 configs/example-org.yaml  the example org config the test suite runs against
 configs/example-bed.yaml  the example declarative bed spec
@@ -56,6 +63,14 @@ Every external command goes through **one guarded path**. It injects
 and verbs outside the allowlist (no `delete`), and refuses any write that is not
 inside a namespace owned by the run. A test fails the build on any raw
 `exec.Command` outside `internal/execx`.
+
+## Scoped identities
+
+A bed declares the emulator IAM users it needs. Each gets only the policy
+attached to it, so a controller running as that user is denied outside its grant.
+The bed provisions the user, takes its access key, and writes it into the cluster
+as a Secret the controller mounts. An add-on declares which scoped user it runs
+as; the default is the emulator's own admin principal.
 
 ## Try it
 

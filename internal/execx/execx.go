@@ -24,6 +24,8 @@ import (
 var forbidden = []string{
 	"--context", "--kubeconfig", "--server", "--token", "--as", "--as-group",
 	"--cluster", "--user", "--client-certificate", "--client-key",
+	// helm's targeting flags
+	"--kube-context", "--kube-apiserver", "--kube-token", "--kube-as-user", "--kube-as-group",
 }
 
 // defaultVerbs is the verb allowlist for kubectl. It excludes delete: a clean
@@ -150,12 +152,17 @@ func (g *Guard) Helm(ctx context.Context, args ...string) ([]byte, error) {
 	if err := g.checkForbidden(args); err != nil {
 		return nil, err
 	}
-	full := append(g.targetingFlags(), args...)
+	full := append(g.helmTargetingFlags(), args...)
 	return g.run(ctx, g.helmPath, full...)
 }
 
 func (g *Guard) targetingFlags() []string {
 	return []string{"--kubeconfig", g.kubeconfig, "--context", g.context}
+}
+
+// helmTargetingFlags: helm's context flag is --kube-context, not --context.
+func (g *Guard) helmTargetingFlags() []string {
+	return []string{"--kubeconfig", g.kubeconfig, "--kube-context", g.context}
 }
 
 // check refuses forbidden flags and any verb outside the allowlist.

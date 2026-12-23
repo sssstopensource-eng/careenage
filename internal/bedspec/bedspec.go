@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/forrestthomas/careenage/internal/addons"
 	"github.com/forrestthomas/careenage/internal/substrate"
 )
 
@@ -28,8 +29,17 @@ type Spec struct {
 	Registries Registries `yaml:"registries"`
 	// Emulator selects the emulator image.
 	Emulator Emulator `yaml:"emulator"`
-	// Addons names the add-ons to install after the cluster is up.
-	Addons []string `yaml:"addons"`
+	// Addons are the add-ons to install after the cluster is up.
+	Addons []Addon `yaml:"addons"`
+}
+
+// Addon is one add-on to install.
+type Addon struct {
+	// Name is the add-on: ack-s3, ack-iam, ack-sqs or kro.
+	Name string `yaml:"name"`
+	// Credentials is the scoped emulator user the add-on runs as. Empty means
+	// the emulator's deployer principal.
+	Credentials string `yaml:"credentials"`
 }
 
 // Kubernetes selects the control-plane version.
@@ -65,10 +75,32 @@ type Registries struct {
 	Mirror bool `yaml:"mirror"`
 }
 
-// Emulator selects the emulator image. Credentials, account and region come
-// from the org config.
+// Emulator selects the emulator image and the IAM identities a bed needs.
+// Credentials, account and region come from the org config.
 type Emulator struct {
 	Image string `yaml:"image"`
+	IAM   IAM    `yaml:"iam"`
+}
+
+// IAM declares the scoped identities the emulator should create. Each is a user
+// with one policy attached: the policy grants only what that controller needs,
+// so the controller is denied outside its grant.
+type IAM struct {
+	Users []IAMUser `yaml:"users"`
+}
+
+// IAMUser is one scoped identity.
+type IAMUser struct {
+	// Name is the IAM user name.
+	Name string `yaml:"name"`
+	// Policy is attached to the user.
+	Policy IAMPolicy `yaml:"policy"`
+}
+
+// IAMPolicy is a policy document.
+type IAMPolicy struct {
+	Name     string `yaml:"name"`
+	Document string `yaml:"document"`
 }
 
 // Load reads and validates a bed spec from path.
@@ -130,6 +162,26 @@ func (s *Spec) Validate() error {
 	}
 	if workers == 0 {
 		return fmt.Errorf("at least one worker node is required")
+	}
+	for i, u := range s.Emulator.IAM.Users {
+		if u.Name == "" {
+			return fmt.Errorf("emulator.iam.users[%d]: missing name", i)
+		}
+		if u.Policy.Name == "" || u.Policy.Document == "" {
+			return fmt.Errorf("emulator.iam.users[%d] (%s): policy needs a name and a document", i, u.Name)
+		}
+	}
+	declared := map[string]bool{}
+	for _, u := range s.Emulator.IAM.Users {
+		declared[u.Name] = true
+	}
+	for i, a := range s.Addons {
+		if _, err := addons.For(a.Name); err != nil {
+			return fmt.Errorf("addons[%d]: %w", i, err)
+		}
+		if a.Credentials != "" && !declared[a.Credentials] {
+			return fmt.Errorf("addons[%d] (%s): credentials %q is not a declared IAM user", i, a.Name, a.Credentials)
+		}
 	}
 	return nil
 }

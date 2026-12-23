@@ -47,4 +47,9 @@ type Seam interface {
 	// confirms IAM policy enforcement is active. This reads the system under
 	// test rather than trusting the config we sent.
 	EnforcementEnabled(ctx context.Context) (bool, error)
+	// EnsureUser idempotently creates an IAM user with the given policy
+	// attached, and returns its access key. The policy grants only what the
+	// user needs, so a controller running as this user is denied outside its
+	// grant.
+	EnsureUser(ctx context.Context, user IAMUser, policy IAMPolicy) (Credentials, error)
 }

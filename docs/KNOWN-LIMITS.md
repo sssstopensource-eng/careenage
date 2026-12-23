@@ -10,7 +10,16 @@ ones that affect a check.
 - **Endpoint propagation is near-instant.** kind is kinder than EKS to rolling
   updates, because endpoints settle faster than they do in a real cluster.
 - **The emulator's IAM and resource-policy semantics diverge from AWS in places.**
-  Each divergence is recorded in the registry as `divergent`.
+  Each divergence is recorded in the registry as `divergent`. Verified so far
+  (floci 2.7.0):
+  - Enforcement is deny-by-default and evaluates identity-based policies, so a
+    scoped user is denied both an ungranted action in a service it *is* granted
+    and any other service. This is the behaviour milestone 2 relies on.
+  - **An unmodeled service is misrouted to another service's handler.** A call
+    to a service floci does not model (e.g. `cloudsearch`) is evaluated as an
+    action on a *different* service (observed: SQS), so the authorization
+    decision names the wrong service. Claim IAM coverage only for services floci
+    models; treat the rest as `divergent`.
 - **Shared real registries are risky.** Pulling images through a shared real
   registry can import vulnerable tags into it; prefer upstream pulls into the
   local registry.
@@ -18,6 +27,13 @@ ones that affect a check.
 - **Docker VM memory caps concurrent beds.** Report it rather than letting a bed
   get OOM-killed.
 - **A sleeping host pauses runs.**
+- **ACK against a local endpoint needs three settings, not one.** The endpoint
+  override, a separate identity/STS endpoint (otherwise the controller's startup
+  `GetCallerIdentity` is hijacked), and the "allow unsafe endpoint URL" flag for
+  an `http://` endpoint. Path-style addressing is also needed for S3.
+- **kro is cloud-neutral.** It composes Kubernetes resources, so it reaches the
+  emulator only through the ACK controllers (an ACK CR in a resource graph), not
+  by talking to the emulator directly.
 - **The registry mirror is a plain registry, not a proxy.** When a bed enables
   `registries.mirror`, containerd is pointed at a local registry for the
   production host, but images must be pushed into it under that host's path; it

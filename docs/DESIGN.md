@@ -112,7 +112,15 @@ kind-specific types. Every guard is written against the interface, so a differen
 backend could be added without touching them.
 
 **The emulator is a seam.** Checks never talk to the emulator directly; they go
-through an interface that owns the endpoint, the dummy credentials and the image
-digest. Because floci silently ignores a mis-spelled enforcement flag, the seam
-confirms enforcement by reading floci's own startup banner rather than trusting
-the flag it sent.
+through an interface that owns the endpoint, the dummy credentials, the IAM users
+and policies, and the image digest. Because floci silently ignores a mis-spelled
+enforcement flag, the seam confirms enforcement by reading floci's own startup
+banner rather than trusting the flag it sent.
+
+**Add-ons against the emulator.** Controllers reach the emulator through endpoint
+overrides, and two things are easy to get wrong. The override is global and
+hijacks the controller's startup STS `GetCallerIdentity` call, so the STS endpoint
+is set *separately*; and an `http://` endpoint also needs the controller's
+explicit "allow unsafe endpoint URL" flag, or it is rejected. An add-on that
+declares a scoped user mounts that user's credentials; the default is the
+emulator's admin principal. Every install goes through the guarded helm path.
