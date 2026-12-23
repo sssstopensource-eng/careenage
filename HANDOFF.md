@@ -114,11 +114,11 @@ rewrites HTTPS GitHub URLs to SSH and then uses the wrong key
 GitHub push ever fails with "denied to forrestbthomas", the alias/key is the
 thing to check.
 
-**One-time setup still outstanding:** the public key
-`~/.ssh/careenage_gh_ed25519.pub` must be added to the `sssstopensource-eng`
-GitHub account (Settings → SSH and GPG keys → New SSH key). The account's gh
-token lacks `admin:public_key`, so it cannot be added from here. Verify with
-`ssh -T git@github-sssst` (expect `Hi sssstopensource-eng!`).
+**SSH key (already set up):** `~/.ssh/careenage_gh_ed25519.pub` is added to the
+`sssstopensource-eng` GitHub account, and the `github-sssst` alias in
+`~/.ssh/config` points at it. Verify with `ssh -T git@github-sssst` (expect
+`Hi sssstopensource-eng!`). If a GitHub push fails with "denied to
+forrestbthomas", the alias or key has been lost and must be re-checked.
 
 ## Pitfalls learned the hard way (read before milestone 3)
 
