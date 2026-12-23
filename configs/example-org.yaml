@@ -1,0 +1,41 @@
+# Example org config for a fictional organisation, "Acme".
+#
+# Every org-specific value drydock needs lives here. Copy this file, replace the
+# values, and pass it with --config. Nothing in this file is secret: credentials
+# are always the emulator's dummy pair.
+
+org: acme
+
+# Labels drydock writes are namespaced under this domain, e.g.
+# "platform.acme.example/run-id". Pick a domain you control.
+labelDomain: platform.acme.example
+
+# The production registry host. Values files in the infra repo name this host
+# verbatim; the bed runs a local registry with a containerd host mirror so those
+# values apply unchanged.
+registryHost: registry.acme.example
+
+# The AWS account the emulator impersonates. Not a real account.
+accountID: "111122223333"
+region: us-east-1
+
+# Git URLs for the repos drydock reads refs from. Keys are logical names.
+repoURLs:
+  infra: https://github.com/acme/infra.git
+  platform: https://github.com/acme/platform.git
+
+# Named deploy targets.
+environments:
+  - dev
+  - staging
+  - prod
+
+# The ONLY real kubeconfig contexts the `snapshot` command may read. Empty means
+# drydock cannot touch a real cluster at all. Snapshot never reads Secrets, pod
+# specs or logs.
+readOnlyContexts:
+  - acme-staging-admin
+
+# Optional corporate CA bundle for TLS-inspecting proxies. Adds trust; never
+# disables verification.
+tlsBundle: ""

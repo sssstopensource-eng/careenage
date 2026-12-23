@@ -1,0 +1,11 @@
+# Binaries and build output
+/drydock
+/dist/
+
+# Local state: run identities, kubeconfigs, snapshots. Never committed.
+/.drydock/
+*.kubeconfig
+
+# Editor / OS
+.DS_Store
+*.swp

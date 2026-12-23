@@ -1,0 +1,264 @@
+// Package bed owns the lifecycle of a bed: one local replica of the platform,
+// made of a kind cluster plus the emulator, carrying a run identity that ties
+// the local process to exactly this cluster.
+//
+// The lifecycle is the only place that writes the run ID into the cluster and
+// the only place that saves the local copy. Guards live in package guard; this
+// package just wires them up.
+package bed
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/forrestthomas/drydock/internal/emulator"
+	"github.com/forrestthomas/drydock/internal/emulator/floci"
+	"github.com/forrestthomas/drydock/internal/execx"
+	"github.com/forrestthomas/drydock/internal/guard"
+	"github.com/forrestthomas/drydock/internal/substrate"
+)
+
+// SystemNamespace is the drydock-owned namespace the run ID is written into.
+const SystemNamespace = "drydock-system"
+
+// Config describes the bed to bring up.
+type Config struct {
+	// Name is the bed name; it is also the cluster name.
+	Name string
+	// Spec is the neutral cluster description.
+	Spec substrate.Spec
+	// LabelDomain is the org label domain, e.g. "platform.acme.example".
+	LabelDomain string
+	// AccountID and Region configure the emulator.
+	AccountID string
+	Region    string
+	// StateDir is the 0700 directory the run identity is stored under. It must
+	// live outside any git repo.
+	StateDir string
+	// AllowedHosts lists non-loopback API server hosts a run may use (a CI host).
+	AllowedHosts []string
+}
+
+// Bed is a running bed.
+type Bed struct {
+	Name     string
+	Identity *guard.Identity
+	Emulator emulator.Seam
+	Guard    *execx.Guard
+
+	substrate      substrate.Substrate
+	kubeconfigPath string
+	clientset      *kubernetes.Clientset
+	identityPath   string
+	allowedHosts   []string
+}
+
+// NewSubstrate is the substrate factory. It is a variable so tests can swap it.
+var NewSubstrate = func(kubeconfigDir string) substrate.Substrate {
+	return kindSubstrate(kubeconfigDir)
+}
+
+// Up brings the bed up: create the cluster, write the run ID into it, save the
+// local identity (0600), then start the emulator.
+func Up(ctx context.Context, cfg Config) (*Bed, error) {
+	if cfg.Name == "" {
+		return nil, fmt.Errorf("bed has no name")
+	}
+	if cfg.LabelDomain == "" {
+		return nil, fmt.Errorf("bed has no label domain")
+	}
+	kubeconfigDir := filepath.Join(cfg.StateDir, "kubeconfigs")
+	if err := os.MkdirAll(kubeconfigDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create kubeconfig dir: %w", err)
+	}
+	sub := NewSubstrate(kubeconfigDir)
+
+	spec := cfg.Spec
+	spec.Name = cfg.Name
+	id, err := sub.Create(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+
+	identity, err := guard.New(cfg.Name, id.Minor, cfg.LabelDomain+"/run-id", id.Nodes)
+	if err != nil {
+		return nil, err
+	}
+	kcPath, err := sub.KubeconfigPath(ctx, cfg.Name)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := clientsetFromKubeconfig(kcPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeRunID(ctx, cs, cfg.LabelDomain, identity); err != nil {
+		return nil, err
+	}
+
+	identityPath := IdentityPath(cfg.StateDir, cfg.Name)
+	if err := identity.Save(identityPath); err != nil {
+		return nil, err
+	}
+
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	em := floci.New(cfg.Name, port, cfg.AccountID, cfg.Region)
+	if err := em.Start(ctx); err != nil {
+		return nil, err
+	}
+
+	return &Bed{
+		Name:           cfg.Name,
+		Identity:       identity,
+		Emulator:       em,
+		Guard:          execx.New(kcPath, "kind-"+cfg.Name),
+		substrate:      sub,
+		kubeconfigPath: kcPath,
+		clientset:      cs,
+		identityPath:   identityPath,
+		allowedHosts:   cfg.AllowedHosts,
+	}, nil
+}
+
+// Load attaches to an existing bed using its saved identity.
+func Load(ctx context.Context, cfg Config) (*Bed, error) {
+	identityPath := IdentityPath(cfg.StateDir, cfg.Name)
+	identity, err := guard.Load(identityPath)
+	if err != nil {
+		return nil, err
+	}
+	kubeconfigDir := filepath.Join(cfg.StateDir, "kubeconfigs")
+	sub := NewSubstrate(kubeconfigDir)
+	kcPath, err := sub.KubeconfigPath(ctx, cfg.Name)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := clientsetFromKubeconfig(kcPath)
+	if err != nil {
+		return nil, err
+	}
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	return &Bed{
+		Name:           cfg.Name,
+		Identity:       identity,
+		Emulator:       floci.New(cfg.Name, port, cfg.AccountID, cfg.Region),
+		Guard:          execx.New(kcPath, "kind-"+cfg.Name),
+		substrate:      sub,
+		kubeconfigPath: kcPath,
+		clientset:      cs,
+		identityPath:   identityPath,
+		allowedHosts:   cfg.AllowedHosts,
+	}, nil
+}
+
+// Verify runs the four-point guard against the live cluster. It returns a
+// Refused error (exit 4) if any check fails.
+func (b *Bed) Verify(ctx context.Context) error {
+	id, err := b.substrate.Identity(ctx, b.Name)
+	if err != nil {
+		return err
+	}
+	runID, err := readRunID(ctx, b.clientset, b.Identity.LabelKey)
+	if err != nil {
+		return err
+	}
+	return b.Identity.Verify(guard.Facts{
+		ServerURL: id.ServerURL,
+		Nodes:     id.Nodes,
+		Minor:     id.Minor,
+		RunID:     runID,
+	}, b.allowedHosts)
+}
+
+// Down stops the emulator and destroys the cluster. There is no deleting inside
+// the cluster: the whole bed goes away and is recreated for a clean start.
+func (b *Bed) Down(ctx context.Context) error {
+	emErr := b.Emulator.Stop(ctx)
+	subErr := b.substrate.Destroy(ctx, b.Name)
+	if emErr != nil {
+		return emErr
+	}
+	return subErr
+}
+
+// IdentityPath is where a bed's run identity is stored (mode 0600).
+func IdentityPath(stateDir, name string) string {
+	return filepath.Join(stateDir, "beds", name, "identity.json")
+}
+
+// writeRunID writes the run ID into the cluster as a labelled namespace and a
+// ConfigMap. A real cluster cannot hold this ID, which is what makes the guard
+// work.
+func writeRunID(ctx context.Context, cs *kubernetes.Clientset, labelDomain string, id *guard.Identity) error {
+	label := labelDomain + "/run-id"
+	_, err := cs.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   SystemNamespace,
+			Labels: map[string]string{label: id.RunID},
+		},
+	}, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create %s namespace: %w", SystemNamespace, err)
+	}
+	_, err = cs.CoreV1().ConfigMaps(SystemNamespace).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "drydock-run-identity",
+			Labels: map[string]string{label: id.RunID},
+		},
+		Data: map[string]string{"runID": id.RunID, "bed": id.BedName},
+	}, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create run identity configmap: %w", err)
+	}
+	return nil
+}
+
+// readRunID reads the run ID back from the cluster. An absent namespace or label
+// yields "" (which the guard treats as a mismatch, never a pass).
+func readRunID(ctx context.Context, cs *kubernetes.Clientset, labelKey string) (string, error) {
+	ns, err := cs.CoreV1().Namespaces().Get(ctx, SystemNamespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s namespace: %w", SystemNamespace, err)
+	}
+	return ns.Labels[labelKey], nil
+}
+
+func clientsetFromKubeconfig(path string) (*kubernetes.Clientset, error) {
+	restCfg, err := clientcmd.BuildConfigFromFlags("", path)
+	if err != nil {
+		return nil, fmt.Errorf("load kubeconfig %s: %w", path, err)
+	}
+	cs, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("build clientset: %w", err)
+	}
+	return cs, nil
+}
+
+// freePort asks the OS for an unused loopback port.
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("allocate port: %w", err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
