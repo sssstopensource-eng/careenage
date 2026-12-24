@@ -274,6 +274,13 @@ Milestone 3:
   editing `test/integration/*.sh` while it runs corrupts the running copy with a
   syntax error that looks like a real bug.
 
+Known warts (small, not yet fixed):
+
+- A command run against a bed that no longer exists leaves a 28-byte empty
+  kubeconfig in `<state>/kubeconfigs/<name>.kubeconfig` and a `bed down` for it
+  then fails with a confusing "no configuration has been provided" instead of
+  "no such bed". Worth a refusal (exit 4) that says which of the two it is.
+
 ## Skills worth loading
 
 `local-platform-replica` — the reusable procedure and pitfalls for this project,
