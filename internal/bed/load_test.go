@@ -29,7 +29,10 @@ func (f *fakeSubstrate) Identity(context.Context, string) (substrate.Identity, e
 	return substrate.Identity{}, nil
 }
 func (f *fakeSubstrate) LoadImage(context.Context, string, string) error { return nil }
-func (f *fakeSubstrate) Exists(context.Context, string) (bool, error)    { return f.exists, nil }
+func (f *fakeSubstrate) AddNodes(context.Context, string, []substrate.Node) error {
+	return nil
+}
+func (f *fakeSubstrate) Exists(context.Context, string) (bool, error) { return f.exists, nil }
 
 func withFakeSubstrate(t *testing.T, exists bool) {
 	t.Helper()

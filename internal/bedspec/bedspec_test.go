@@ -62,6 +62,36 @@ func TestExpand(t *testing.T) {
 	}
 }
 
+func TestExpandKWOK(t *testing.T) {
+	s := &Spec{
+		Name:       "mixed",
+		Kubernetes: Kubernetes{Minor: "1.37"},
+		Nodes: []Node{
+			{Role: substrate.RoleControlPlane, Count: 1},
+			{Role: substrate.RoleWorker, Count: 2, Zones: []string{"a", "b"}},
+			{Role: substrate.RoleKWOK, Count: 3, Zones: []string{"c", "d"}},
+		},
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatalf("a mixed kind+kwok bed must validate: %v", err)
+	}
+	out := s.Expand("registry.acme.example")
+	if len(out.Nodes) != 6 {
+		t.Fatalf("node count = %d, want 6", len(out.Nodes))
+	}
+	kwok := out.NodesByRole(substrate.RoleKWOK)
+	if len(kwok) != 3 {
+		t.Fatalf("kwok nodes = %d, want 3", len(kwok))
+	}
+	// Zones are assigned round-robin across the expanded kwok nodes: c, d, c.
+	if kwok[0].Zone != "c" || kwok[1].Zone != "d" || kwok[2].Zone != "c" {
+		t.Errorf("kwok zones = %q %q %q, want c d c", kwok[0].Zone, kwok[1].Zone, kwok[2].Zone)
+	}
+	if got := out.NodesByRole(substrate.RoleWorker); len(got) != 2 {
+		t.Errorf("worker nodes = %d, want 2", len(got))
+	}
+}
+
 func TestValidateRefusesBadSpecs(t *testing.T) {
 	base := func() *Spec {
 		return &Spec{
@@ -76,7 +106,7 @@ func TestValidateRefusesBadSpecs(t *testing.T) {
 		"two control-plane": func(s *Spec) { s.Nodes[0].Count = 2 },
 		"no workers":        func(s *Spec) { s.Nodes = s.Nodes[:1] },
 		"unknown role":      func(s *Spec) { s.Nodes[1].Role = "banana" },
-		"kwok refused":      func(s *Spec) { s.Nodes[1].Role = "kwok" },
+		"kwok only, no workers": func(s *Spec) { s.Nodes[1].Role = "kwok" },
 		"bad taint effect": func(s *Spec) {
 			s.Nodes[1].Taints = []Taint{{Key: "k", Effect: "Nope"}}
 		},

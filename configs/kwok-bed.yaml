@@ -1,0 +1,49 @@
+# Example bed spec for the fictional "acme" org: a MIXED kind + KWOK topology.
+#
+# A bed spec describes topology only. Org-specific values (registry host,
+# account ID, region) come from the org config, not here.
+#
+# The point of this bed is that its topology is not all containers. The two
+# workers are real kind nodes (they cost Docker memory). The third node is a
+# SIMULATED (KWOK) node: a Node object the controller keeps Ready, in a zone of
+# its own. A rollout that must spread one pod per zone therefore completes only
+# because the simulated node is there - see test/integration/milestone6.sh.
+
+name: kwok
+
+kubernetes:
+  minor: "1.37"
+
+nodes:
+  # Exactly one control-plane node. It is NOT schedulable, and it carries no
+  # zone: the topology check spreads across zone-labelled nodes, so an unzoned
+  # control plane must stay out of the spread rather than count as a zone.
+  - role: control-plane
+    count: 1
+
+  # Real worker nodes, spread across zones a and b.
+  - role: worker
+    count: 2
+    zones: [a, b]
+
+  # A simulated node in zone c. It is a Node object, not a container, so it adds
+  # a third zone for free. The bed installs the KWOK controller automatically -
+  # it is not listed as an add-on, because a bed with simulated nodes cannot
+  # come up without it.
+  - role: kwok
+    count: 1
+    zones: [c]
+
+registries:
+  # No registry mirror: this bed installs no chart that names the production
+  # registry host, so there is nothing to mirror.
+  mirror: false
+
+emulator:
+  # Pin by digest before relying on fidelity; the registry records this string.
+  image: floci/floci:latest
+  iam:
+    # No scoped identities: this bed runs no AWS controller.
+    users: []
+
+addons: []

@@ -55,6 +55,25 @@ func TestBuildConfigRegistryMirror(t *testing.T) {
 	}
 }
 
+func TestBuildConfigSkipsKWOKNodes(t *testing.T) {
+	spec := substrate.Spec{
+		Name:  "mixed",
+		Minor: "1.37",
+		Nodes: []substrate.Node{
+			{Role: substrate.RoleControlPlane},
+			{Role: substrate.RoleWorker, Zone: "a"},
+			{Role: substrate.RoleKWOK, Zone: "c"},
+			{Role: substrate.RoleKWOK, Zone: "d"},
+		},
+	}
+	cfg := buildConfig(spec, "kindest/node:v1.37.0", "")
+	// KWOK nodes are Node objects, not containers: they must NOT appear in the
+	// kind cluster config, or kind would try to make a container for each.
+	if len(cfg.Nodes) != 2 {
+		t.Fatalf("kind nodes = %d, want 2 (the control plane and the worker)", len(cfg.Nodes))
+	}
+}
+
 func TestMinorOfImage(t *testing.T) {
 	cases := map[string]string{
 		"kindest/node:v1.37.0@sha256:abc": "1.37",

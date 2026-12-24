@@ -12,6 +12,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
@@ -136,9 +142,145 @@ func (s *Substrate) LoadImage(ctx context.Context, name, image string) error {
 	return nil
 }
 
+// AddNodes materialises simulated (KWOK) nodes inside an existing cluster.
+//
+// A KWOK node is a Node OBJECT, not a container: it is created with the
+// annotation the KWOK controller watches, and the controller keeps it Ready and
+// maintains its heartbeat. That is what makes a production-sized topology cheap
+// enough to reproduce on a laptop. The controller must already be installed
+// (the bed installs it as an add-on before calling this); the nodes are created
+// and then this waits, bounded, for them to become Ready.
+//
+// It is idempotent: a node that already exists has its labels and taints
+// reconciled to the declaration.
+func (s *Substrate) AddNodes(ctx context.Context, name string, nodes []substrate.Node) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	kcPath, err := s.KubeconfigPath(ctx, name)
+	if err != nil {
+		return err
+	}
+	restCfg, err := clientcmd.BuildConfigFromFlags("", kcPath)
+	if err != nil {
+		return fmt.Errorf("load kubeconfig %s: %w", kcPath, err)
+	}
+	cs, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		return fmt.Errorf("build clientset: %w", err)
+	}
+	var want []string
+	for i, n := range nodes {
+		if n.Role != substrate.RoleKWOK {
+			return fmt.Errorf("AddNodes materialises simulated nodes only, got role %q", n.Role)
+		}
+		nodeName := fmt.Sprintf("%s-kwok-%d", name, i+1)
+		want = append(want, nodeName)
+		if err := applySimulatedNode(ctx, cs, nodeName, n); err != nil {
+			return err
+		}
+	}
+	return waitNodesReady(ctx, cs, want)
+}
+
+// applySimulatedNode creates or reconciles one simulated Node object. It carries
+// the KWOK annotation so the controller manages it, the standard kubelet labels
+// the scheduler reads, the node-type label a workload selects on, and the
+// declared zone and taints.
+func applySimulatedNode(ctx context.Context, cs kubernetes.Interface, nodeName string, n substrate.Node) error {
+	labels := map[string]string{
+		"kubernetes.io/hostname": nodeName,
+		"kubernetes.io/os":       "linux",
+		substrate.LabelNodeType:  substrate.LabelNodeTypeValue,
+	}
+	if n.Zone != "" {
+		labels[substrate.LabelZone] = n.Zone
+	}
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: nodeName,
+			Annotations: map[string]string{
+				// The controller manages a node with this annotation; without it
+				// the node would sit NotReady forever.
+				"kwok.x-k8s.io/node": "fake",
+				// Disable the node's TTL, so it is not reaped as a stale phantom.
+				"node.alpha.kubernetes.io/ttl": "0",
+			},
+			Labels: labels,
+		},
+		Spec: corev1.NodeSpec{Taints: podTaints(n.Taints)},
+	}
+	existing, err := cs.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		if _, err := cs.CoreV1().Nodes().Create(ctx, node, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create simulated node %s: %w", nodeName, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read simulated node %s: %w", nodeName, err)
+	}
+	existing.Labels = labels
+	existing.Annotations = node.Annotations
+	existing.Spec.Taints = node.Spec.Taints
+	if _, err := cs.CoreV1().Nodes().Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("update simulated node %s: %w", nodeName, err)
+	}
+	return nil
+}
+
+func podTaints(taints []substrate.Taint) []corev1.Taint {
+	out := make([]corev1.Taint, 0, len(taints))
+	for _, t := range taints {
+		out = append(out, corev1.Taint{Key: t.Key, Value: t.Value, Effect: corev1.TaintEffect(t.Effect)})
+	}
+	return out
+}
+
+// waitNodesReady polls, bounded, until every named node reports a Ready
+// condition of True. A timeout is an error, never a silent pass: a bed whose
+// simulated topology never came up is a broken bed.
+func waitNodesReady(ctx context.Context, cs kubernetes.Interface, names []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for {
+		ready := 0
+		for _, n := range names {
+			node, err := cs.CoreV1().Nodes().Get(ctx, n, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("read simulated node %s: %w", n, err)
+			}
+			if nodeReady(node) {
+				ready++
+			}
+		}
+		if ready == len(names) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("simulated nodes %v did not become Ready within 2m (%d/%d ready); is the KWOK controller installed?", names, ready, len(names))
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func nodeReady(node *corev1.Node) bool {
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
 // Identity reads the live identity of the cluster: the API server URL from its
-// kubeconfig, the node names from kind, and the server minor from the API
-// server itself (never predicted from the image tag).
+// kubeconfig, the node names from the API SERVER (so simulated KWOK nodes are
+// included), and the server minor from the API server itself (never predicted
+// from the image tag).
 func (s *Substrate) Identity(ctx context.Context, name string) (substrate.Identity, error) {
 	kcPath, err := s.KubeconfigPath(ctx, name)
 	if err != nil {
@@ -148,7 +290,11 @@ func (s *Substrate) Identity(ctx context.Context, name string) (substrate.Identi
 	if err != nil {
 		return substrate.Identity{}, fmt.Errorf("load kubeconfig %s: %w", kcPath, err)
 	}
-	nodes, err := s.nodeNames(name)
+	cs, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		return substrate.Identity{}, fmt.Errorf("build clientset: %w", err)
+	}
+	nodes, err := nodeNames(ctx, cs)
 	if err != nil {
 		return substrate.Identity{}, err
 	}
@@ -168,14 +314,18 @@ func (s *Substrate) Identity(ctx context.Context, name string) (substrate.Identi
 	}, nil
 }
 
-func (s *Substrate) nodeNames(name string) ([]string, error) {
-	nodes, err := s.provider.ListNodes(name)
+// nodeNames reads every Node the API server serves, which is the set the guard
+// compares against: it is what the cluster actually has, not what kind was asked
+// for, so a simulated node that failed to materialise shows up as a mismatch
+// rather than passing unnoticed.
+func nodeNames(ctx context.Context, cs kubernetes.Interface) ([]string, error) {
+	list, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list nodes for %s: %w", name, err)
+		return nil, fmt.Errorf("list nodes: %w", err)
 	}
-	out := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		out = append(out, n.String())
+	out := make([]string, 0, len(list.Items))
+	for _, n := range list.Items {
+		out = append(out, n.Name)
 	}
 	return out, nil
 }
@@ -204,6 +354,13 @@ func buildConfig(spec substrate.Spec, image, mirrorEndpoint string) *v1alpha4.Cl
 		},
 	}
 	for _, n := range spec.Nodes {
+		// KWOK nodes are not containers: they are simulated Node objects,
+		// materialised by AddNodes once the cluster (and the controller that
+		// keeps them Ready) exists. Declaring one in the kind config would ask
+		// kind for a container it cannot make cheap.
+		if n.Role == substrate.RoleKWOK {
+			continue
+		}
 		kn := v1alpha4.Node{Image: image}
 		switch n.Role {
 		case substrate.RoleControlPlane:

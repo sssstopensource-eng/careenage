@@ -168,8 +168,15 @@ func (s *Spec) Validate() error {
 					return fmt.Errorf("nodes[%d]: %w", i, err)
 				}
 			}
-		case "kwok":
-			return fmt.Errorf("nodes[%d]: kwok nodes are not supported until milestone 6", i)
+		case substrate.RoleKWOK:
+			// A simulated node. It is materialised as a Node object, not a
+			// container, so it costs no Docker memory: this is how a bed
+			// declares a production-sized topology.
+			for _, t := range n.Taints {
+				if err := validTaint(t); err != nil {
+					return fmt.Errorf("nodes[%d]: %w", i, err)
+				}
+			}
 		default:
 			return fmt.Errorf("nodes[%d]: unknown role %q", i, n.Role)
 		}

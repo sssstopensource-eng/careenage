@@ -9,9 +9,27 @@ package substrate
 import "context"
 
 // Node roles.
+//
+// RoleKWOK is a SIMULATED node: it is a Node object (created inside the cluster
+// by the substrate), not a container. It costs no Docker memory, so a bed can
+// declare a production-sized topology without provisioning a real node for each
+// one.
 const (
 	RoleControlPlane = "control-plane"
 	RoleWorker       = "worker"
+	RoleKWOK         = "kwok"
+)
+
+// Labels every simulated (KWOK) node carries, and the values they take. They are
+// defined once, here, so a workload that depends on the simulated topology and
+// the substrate that materialises it agree on one spelling.
+const (
+	// LabelNodeType marks a simulated node; LabelNodeTypeValue is its value.
+	LabelNodeType      = "careenage.io/node-type"
+	LabelNodeTypeValue = "kwok"
+	// LabelZone is the standard zone label; the substrate applies a zone to a
+	// node that declares one.
+	LabelZone = "topology.kubernetes.io/zone"
 )
 
 // Spec is the neutral, substrate-independent description of a bed's cluster.
@@ -24,7 +42,9 @@ type Spec struct {
 	// minor fresh; there is no in-place control-plane upgrade.
 	Minor string
 	// Nodes is the explicit node list, in order. Exactly one control-plane
-	// node is expected in v1.
+	// node is expected in v1. Nodes with role RoleKWOK are NOT created as
+	// containers: they are simulated Node objects, materialised inside the
+	// cluster with AddNodes.
 	Nodes []Node
 	// NodeImage is the node image, pinned by digest. Empty means the
 	// substrate's own pinned default.
@@ -34,9 +54,21 @@ type Spec struct {
 	RegistryMirror *RegistryMirror
 }
 
+// NodesByRole returns the declared nodes of a role, in declaration order. It is
+// how the bed lifecycle finds the simulated nodes it must materialise.
+func (s Spec) NodesByRole(role string) []Node {
+	var out []Node
+	for _, n := range s.Nodes {
+		if n.Role == role {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // Node is one node in a bed's cluster.
 type Node struct {
-	// Role is RoleControlPlane or RoleWorker.
+	// Role is RoleControlPlane, RoleWorker or RoleKWOK.
 	Role string
 	// Zone, when set, is applied as the topology.kubernetes.io/zone label.
 	Zone string
@@ -92,6 +124,12 @@ type Substrate interface {
 	// It is how a bed ships a component built from its own source, which no
 	// registry holds.
 	LoadImage(ctx context.Context, name, image string) error
+	// AddNodes materialises simulated (RoleKWOK) nodes inside an existing
+	// cluster. They are Node objects, not containers, so this is how a bed
+	// reproduces a production-sized topology cheaply. It is idempotent and
+	// waits, bounded, for the nodes to become Ready. A container node in the
+	// list is an error: container nodes are created by Create.
+	AddNodes(ctx context.Context, name string, nodes []Node) error
 	// Exists reports whether the cluster is present.
 	Exists(ctx context.Context, name string) (bool, error)
 }
