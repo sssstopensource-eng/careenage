@@ -325,8 +325,8 @@ default `~/.careenage`, override with `CAREENAGE_HOME`. Pinned testers live in
 ## Proofs
 
 All seven are shell scripts; each needs Docker running and `kind`, `kubectl`,
-`helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestones 4 and 6 also
-use `jq` and `ruby`; milestones 5 and 6 also use `git`). Most create real
+`helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestones 2, 4 and 6
+also use `jq` and `ruby`; milestones 5 and 6 also use `git`). Most create real
 clusters and are slow; milestone 7 creates one small cluster.
 ```sh
 test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace write,

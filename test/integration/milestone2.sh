@@ -53,6 +53,21 @@ EP="http://$(docker port "${NAME}-floci" 4566/tcp | head -1)"
 echo "emulator host endpoint: $EP"
 kc() { ./careenage kubectl --config "$ORG" --name "$NAME" -- "$@"; }
 
+# The AWS CLI needs a region for most services and will not invent one, and it
+# ignores AWS_ENDPOINT_URL before v2.13 - so both are passed on every call, from
+# the org config (the one place an org-specific value lives) rather than from
+# ~/.aws/config. That inheritance is the whole difference between this proof
+# passing on a laptop, where such a file exists, and failing on a runner, where it
+# does not: `sqs` and `iam` stopped with NoRegion while `s3api`, which falls back
+# to us-east-1, sailed through and made the failure look like a controller
+# problem rather than a missing flag.
+REGION="$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0])["region"]' "$ORG" 2>/dev/null)"
+if [ -z "$REGION" ]; then
+  bad "the org config declares no region"
+fi
+aws_admin()  { env $ADMIN  aws --region "$REGION" --endpoint-url "$EP" "$@"; }
+aws_scoped() { env $SCOPED aws --region "$REGION" --endpoint-url "$EP" "$@"; }
+
 # wait_synced KIND NAME: poll an ACK CR for ACK.ResourceSynced=True
 wait_synced() {
   local kind="$1" name="$2" i st
@@ -148,22 +163,22 @@ if wait_synced bucket kro-bucket; then ok "kro composed a Bucket that ACK synced
 
 echo "== verify in floci (via the emulator) =="
 ADMIN="$K=floci $S=floci"
-if env $ADMIN aws --endpoint-url "$EP" s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null | grep -q careenage-bucket; then
+if aws_admin s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null | grep -q careenage-bucket; then
   ok "bucket careenage-bucket exists in floci"
 else
   bad "bucket careenage-bucket not found in floci"
 fi
-if env $ADMIN aws --endpoint-url "$EP" s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null | grep -q kro-bucket; then
+if aws_admin s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null | grep -q kro-bucket; then
   ok "bucket kro-bucket (composed by kro) exists in floci"
 else
   bad "bucket kro-bucket not found in floci"
 fi
-if env $ADMIN aws --endpoint-url "$EP" sqs list-queues --query 'QueueUrls' --output text 2>/dev/null | grep -q careenage-queue; then
+if aws_admin sqs list-queues --query 'QueueUrls' --output text 2>/dev/null | grep -q careenage-queue; then
   ok "queue careenage-queue exists in floci"
 else
   bad "queue careenage-queue not found in floci"
 fi
-if env $ADMIN aws --endpoint-url "$EP" iam list-policies --scope Local --query 'Policies[].PolicyName' --output text 2>/dev/null | grep -q careenage-policy; then
+if aws_admin iam list-policies --scope Local --query 'Policies[].PolicyName' --output text 2>/dev/null | grep -q careenage-policy; then
   ok "policy careenage-policy exists in floci"
 else
   bad "policy careenage-policy not found in floci"
@@ -178,14 +193,14 @@ fi
 SCOPED="$K=$AK $S=$SK"
 
 # Granted: sqs is allowed. Capture output so a failure is visible, not silent.
-if granted_out=$(env $SCOPED aws --endpoint-url "$EP" sqs list-queues 2>&1); then
+if granted_out=$(aws_scoped sqs list-queues 2>&1); then
   ok "scoped user allowed sqs:ListQueues (in its grant)"
 else
   bad "scoped user denied sqs:ListQueues (should be granted): $granted_out"
 fi
 # Outside the grant: s3 must be denied, and specifically with AccessDenied —
 # any other failure is a different problem and must not score as a denial.
-if denied_out=$(env $SCOPED aws --endpoint-url "$EP" s3api list-buckets 2>&1); then
+if denied_out=$(aws_scoped s3api list-buckets 2>&1); then
   bad "scoped user ALLOWED s3:ListAllMyBuckets (should be denied)"
 elif echo "$denied_out" | grep -q "AccessDenied"; then
   ok "scoped user denied s3:ListAllMyBuckets with AccessDenied (outside its grant)"
