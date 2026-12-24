@@ -215,6 +215,7 @@ internal/scrub            env scrubbing for every child process
 internal/guard            run identity + four-point pre-write check
 internal/execx            the one guarded kubectl/helm path (+ ReadOnly for real contexts)
 internal/substrate        Substrate interface (+ kind implementation: KWOK nodes, the image cache)
+internal/cache            our side of the cache: chart refs and the digest check
 internal/emulator         emulator seam (+ floci implementation, IAM provisioning)
 internal/addons           ACK + kro + Gatekeeper + KWOK installers
 internal/policy           rule set, engine translations, value grid, backstop, verify
@@ -238,6 +239,7 @@ test/replay               the reference replay's chart, config and tf fixture
 test/replay/topology      the topology rollout's declaration (milestone 6)
 test/integration/*.sh     milestone proofs
 test/integration/cache-verify.sh  the image cache's node-side check (see below)
+test/integration/cache-chart-replay.sh  a replay installing a cached, pinned chart
 ci/adapter.sh             the ONE body both CI adapters invoke
 action.yml                the reusable GitHub Action (a thin wrapper)
 templates/careenage.yml   the GitLab CI component (a thin wrapper)
@@ -367,6 +369,20 @@ cluster config points every node's containerd at it (the `registries.mirror` fla
   both stable and checkable. It is the same distinction as `fidelity.ImageDigest`
   against an image ID, and it is why `mirror-chart` labels the artifact digest as
   not pinnable rather than printing it beside the one that is.
+- **A replay installs a cached chart with `chart.cache`** (`internal/replay/helm.go`):
+
+  ```yaml
+  chart:
+    cache: careenage/charts/crossplane   # exactly as `cache mirror-chart` printed it
+    version: "2.5.0"
+    digest: sha256:bba8762b…            # required: a tag in a store can be replaced
+  ```
+
+  The reference resolves to `oci://<cache endpoint>/<path>` and is installed with
+  `--version` and `--plain-http`; the digest is asserted *before* the install, so a
+  cache holding a different artifact fails the run instead of installing it. The
+  endpoint reaches the plugin as `Env.CacheEndpoint`, filled in by the CLI, so the
+  replay package never learns what runs the cache.
 
 Traps, all of them found by running it rather than reading about it:
 

@@ -155,7 +155,7 @@ type Plugin interface {
 }
 
 // Env is what a plugin needs: the guarded path, the infra refs (materialised),
-// and the namespace the platform lands in.
+// the namespace the platform lands in, and the cache.
 type Env struct {
 	Guard     *execx.Guard
 	FromRef   string
@@ -165,7 +165,11 @@ type Env struct {
 	Namespace string
 	// Context is the kube context name, for tools that take one (chainsaw).
 	Context string
-	Log     io.Writer
+	// CacheEndpoint is the image cache's loopback endpoint, for a replay that
+	// installs a chart which was mirrored into the cache. Empty means no cache is
+	// known, and a plugin that needs one refuses rather than guessing an address.
+	CacheEndpoint string
+	Log           io.Writer
 }
 
 func (e Env) logf(format string, a ...any) {

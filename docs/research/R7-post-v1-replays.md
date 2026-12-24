@@ -224,3 +224,13 @@ ACK proof already depends on a third-party registry, and that dependency has
 already returned a 429 once in CI. Vendoring costs repo size and an update chore;
 pulling costs availability. Whichever way it goes should be a stated rule for
 replays, not a per-proof accident.
+
+**Answered since (the image cache).** Neither, in the end: careenage now runs a
+pull-through cache per host (`internal/substrate/kind/cache.go`), so OCI images and
+charts are fetched once and served locally, and an HTTP-only chart is mirrored in
+once and pinned by its own digest (`careenage cache mirror-chart`, then
+`chart.cache` + `chart.digest` in a replay). A replay no longer reaches a chart
+repository at run time, and the pin is a digest rather than a tag. The remaining
+honest caveat is on a cold CI runner: the cache is per job unless its storage is
+persisted, so the *first* pull still needs the network — see HANDOFF's cache
+section for the mechanics and the traps.

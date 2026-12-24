@@ -20,6 +20,7 @@ import (
 	"github.com/forrestthomas/careenage/internal/addons"
 	"github.com/forrestthomas/careenage/internal/bed"
 	"github.com/forrestthomas/careenage/internal/bedspec"
+	"github.com/forrestthomas/careenage/internal/cache"
 	"github.com/forrestthomas/careenage/internal/ci"
 	"github.com/forrestthomas/careenage/internal/config"
 	"github.com/forrestthomas/careenage/internal/emulator"
@@ -604,60 +605,14 @@ func fileSHA256(path string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// verifyChart asserts that the chart the cache serves is the chart that was
-// pinned: it reads the artifact's manifest and requires one of its LAYER digests
-// to match, because the layer is the chart tarball.
-//
-// The artifact's own digest cannot be the pin - helm stamps a timestamp into its
-// config, so it changes on every push - which is why this compares layers, and why
-// mirror-chart will not print the artifact digest as something to pin.
+// verifyChart asserts that the chart the cache serves is the chart that was pinned.
 func verifyChart(ctx context.Context, repo, chart, version, want, host string) error {
-	layers, err := chartLayerDigests(ctx, host, repo, chart, version)
-	if err != nil {
+	path := strings.Trim(repo, "/") + "/" + chart
+	if err := cache.Verify(ctx, host, path, version, want); err != nil {
 		return err
 	}
-	for _, got := range layers {
-		if got == want {
-			fmt.Printf("ok: %s/%s:%s carries the pinned chart digest %s\n", strings.Trim(repo, "/"), chart, version, want)
-			return nil
-		}
-	}
-	return fmt.Errorf("%s/%s:%s does not carry the pinned digest %s (its layers are %s)",
-		strings.Trim(repo, "/"), chart, version, want, strings.Join(layers, ", "))
-}
-
-// chartLayerDigests reads a chart artifact's layer digests out of the cache.
-func chartLayerDigests(ctx context.Context, host, repo, chart, version string) ([]string, error) {
-	url := fmt.Sprintf("http://%s/v2/%s/%s/manifests/%s", host, strings.Trim(repo, "/"), chart, version)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.oci.image.manifest.v1+json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("cache manifest: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("cache manifest: HTTP %d for %s", resp.StatusCode, url)
-	}
-	var m struct {
-		Layers []struct {
-			Digest string `json:"digest"`
-		} `json:"layers"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
-		return nil, fmt.Errorf("cache manifest: %w", err)
-	}
-	var out []string
-	for _, l := range m.Layers {
-		out = append(out, l.Digest)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("cache manifest for %s has no layers", url)
-	}
-	return out, nil
+	fmt.Printf("ok: %s:%s carries the pinned chart digest %s\n", path, version, want)
+	return nil
 }
 
 // helmDigest pulls the digest out of helm push's report.
@@ -939,15 +894,24 @@ func runReplayRun(ctx context.Context, common *commonFlags, a replayRunArgs) err
 	// file that cannot explain itself is only half the artifact.
 	log := &lineWriter{}
 	out := io.MultiWriter(os.Stdout, log)
+	// The cache's loopback endpoint, for a replay that installs a chart which was
+	// mirrored into it. Best effort: a replay that needs no cached chart must not
+	// fail because the cache could not be started, so a failure here leaves the
+	// endpoint empty and a plugin that needs one refuses and says so.
+	cacheEndpoint := ""
+	if _, host, err := kind.EnsureCache(ctx); err == nil {
+		cacheEndpoint = host
+	}
 	env := replay.Env{
-		Guard:     b.Guard,
-		FromRef:   a.fromRef,
-		ToRef:     a.toRef,
-		FromDir:   filepath.Join(fromDir, "src"),
-		ToDir:     filepath.Join(toDir, "src"),
-		Namespace: bed.WorkloadNamespace,
-		Context:   "kind-" + r.name,
-		Log:       out,
+		Guard:         b.Guard,
+		FromRef:       a.fromRef,
+		ToRef:         a.toRef,
+		FromDir:       filepath.Join(fromDir, "src"),
+		ToDir:         filepath.Join(toDir, "src"),
+		Namespace:     bed.WorkloadNamespace,
+		Context:       "kind-" + r.name,
+		CacheEndpoint: cacheEndpoint,
+		Log:           out,
 	}
 	obs := replay.KubectlObserver{Guard: b.Guard, Namespace: bed.WorkloadNamespace}
 	started := time.Now().UTC()

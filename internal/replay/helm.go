@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/forrestthomas/careenage/internal/cache"
 	"github.com/forrestthomas/careenage/internal/execx"
 	"github.com/forrestthomas/careenage/internal/exitcode"
 	"github.com/forrestthomas/careenage/internal/tools"
@@ -47,6 +48,17 @@ type helmChart struct {
 	Repo    string `yaml:"repo"`
 	Name    string `yaml:"name"`
 	Version string `yaml:"version"`
+	// Cache is the chart's path inside careenage's image cache, chart name and
+	// all, exactly as `careenage cache mirror-chart` prints it:
+	// "careenage/charts/crossplane". A cached chart is installed from the cache
+	// rather than from a repository, which is what makes the replay independent of
+	// a repository careenage does not control.
+	Cache string `yaml:"cache"`
+	// Digest is the CHART's own digest, the one mirror-chart prints. Required
+	// with Cache, and asserted before the install: a cache is a store, and a tag
+	// in a store can be replaced, so the digest is what makes the artifact the
+	// chart that was mirrored rather than one now wearing its name.
+	Digest string `yaml:"digest"`
 }
 
 // ConfigPath is where a ref declares its Helm replay. It is read from each ref's
@@ -105,7 +117,7 @@ func helmUpgrade(ctx context.Context, env Env, refDir string, cfg helmConfig) er
 	if cfg.Release == "" {
 		return exitcode.Refusedf("helm replay config has no release name")
 	}
-	chart, err := chartArg(refDir, cfg.Chart)
+	chart, err := chartArg(env, refDir, cfg.Chart)
 	if err != nil {
 		return err
 	}
@@ -114,7 +126,19 @@ func helmUpgrade(ctx context.Context, env Env, refDir string, cfg helmConfig) er
 		// --wait makes the apply fail if the release does not become ready, so a
 		// broken upgrade is a failure rather than a silent pass.
 		"--wait", "--timeout", "4m"}
-	if cfg.Chart.Repo != "" && cfg.Chart.Path == "" {
+	switch {
+	case cfg.Chart.Cache != "":
+		if cfg.Chart.Version == "" {
+			return exitcode.Refusedf("cached chart %s needs a version: the cache addresses charts by tag", cfg.Chart.Cache)
+		}
+		// Assert BEFORE installing, never after: the point of pinning is that an
+		// artifact wearing the chart's name is not good enough.
+		if err := cache.Verify(ctx, env.CacheEndpoint, cfg.Chart.Cache, cfg.Chart.Version, cfg.Chart.Digest); err != nil {
+			return fmt.Errorf("cached chart: %w", err)
+		}
+		// The cache is plain HTTP, on loopback.
+		args = append(args, "--version", cfg.Chart.Version, "--plain-http")
+	case cfg.Chart.Repo != "" && cfg.Chart.Path == "":
 		args = append(args, "--repo", cfg.Chart.Repo)
 		if cfg.Chart.Version != "" {
 			args = append(args, "--version", cfg.Chart.Version)
@@ -131,7 +155,16 @@ func helmUpgrade(ctx context.Context, env Env, refDir string, cfg helmConfig) er
 }
 
 // chartArg turns the config's chart reference into helm's chart argument.
-func chartArg(refDir string, c helmChart) (string, error) {
+func chartArg(env Env, refDir string, c helmChart) (string, error) {
+	if c.Cache != "" {
+		if c.Digest == "" {
+			return "", exitcode.Refusedf("chart %s comes from the cache, so it must be pinned by digest (see `careenage cache mirror-chart`)", c.Cache)
+		}
+		if env.CacheEndpoint == "" {
+			return "", exitcode.Refusedf("chart %s comes from the cache, but this run was given no cache endpoint", c.Cache)
+		}
+		return cache.OCI(env.CacheEndpoint, c.Cache), nil
+	}
 	if c.Path != "" {
 		p := filepath.Join(refDir, c.Path)
 		if _, err := os.Stat(p); err != nil {
