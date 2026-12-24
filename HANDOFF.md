@@ -26,9 +26,9 @@ is on branch **`milestone-3-policy-registry`**, which is not yet merged to `main
 and lands via PR.
 
 ```
-<milestone 3 head> Milestone 3: policy and fidelity registry
-cec99e6 Policy: one rule set, three translations, one value grid
+c233add Milestone 3: policy and fidelity registry, proven green
 c250007 Policy: install the layer into a bed, and a fail-closed backstop webhook
+cec99e6 Policy: one rule set, three translations, one value grid
 fd6b8cb Pin the offline policy tools by artifact digest
 bc1b35b Milestone 2: ACK and kro reconcile against the emulator
 ```
@@ -117,8 +117,9 @@ override with `CAREENAGE_HOME`.
 
 ## Proofs
 
-Both are shell scripts; each needs Docker running and `kind`, `kubectl`, `helm`,
-`aws`, `go` on PATH. They create real clusters and are slow (minutes).
+All three are shell scripts; each needs Docker running and `kind`, `kubectl`,
+`helm`, `go` on PATH (milestones 1 and 2 also use `aws`). They create real
+clusters and are slow: milestone 3 takes about twelve minutes end to end.
 
 ```sh
 test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace write,
