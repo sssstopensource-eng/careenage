@@ -21,13 +21,23 @@ const WorkloadNamespace = "careenage-workloads"
 // ExemptNamespaces are the namespaces the rules do not police.
 //
 // This is not an oversight, it is what makes the rules usable. kube-proxy, the
-// CNI and the storage plugins run privileged and on the host network by design,
+// CNI and the storage plugin run privileged and on the host network by design,
 // so a rule that matched kube-system would refuse the control plane's own
-// components. And a fail-closed backstop that matched careenage's own namespace
-// could refuse the very pods that answer it - the webhook would lock the
-// operator out of the cluster it exists to protect. Everything a bed's policy
-// layer is proven against lives in WorkloadNamespace instead.
-var ExemptNamespaces = []string{"kube-system", "kube-public", "kube-node-lease", SystemNamespace}
+// components - and the storage plugin's own pod mounts a hostPath volume, so the
+// hardening rule would refuse it too, taking the cluster's storage with it. And a
+// fail-closed backstop that matched careenage's own namespace could refuse the
+// very pods that answer it: the webhook would lock the operator out of the
+// cluster it exists to protect. Everything a bed's policy layer is proven
+// against lives in WorkloadNamespace instead.
+var ExemptNamespaces = []string{
+	"kube-system",
+	"kube-public",
+	"kube-node-lease",
+	// The cluster's own storage plugin: kind ships it, and it mounts a hostPath
+	// volume because that is what a node-local provisioner does.
+	"local-path-storage",
+	SystemNamespace,
+}
 
 // imageProvenanceRego is the ConstraintTemplate body for the provenance rule.
 //

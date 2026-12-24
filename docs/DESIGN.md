@@ -124,3 +124,99 @@ is set *separately*; and an `http://` endpoint also needs the controller's
 explicit "allow unsafe endpoint URL" flag, or it is rejected. An add-on that
 declares a scoped user mounts that user's credentials; the default is the
 emulator's admin principal. Every install goes through the guarded helm path.
+
+## Admission policy: one rule set, many engines, one grid
+
+**Rules live in the core; beds select them.** A bed says which rules and which
+engines, never what a rule says. Otherwise two beds could enforce subtly
+different versions of the same rule, and the difference would be invisible until
+it mattered. An org value a rule needs (the registry host) comes from the org
+config and is carried as policy data - a Gatekeeper constraint parameter, the
+backstop's own configuration - so no rule hard-codes an adopter's values.
+
+**Every engine is driven through the same value grid, whose expectations are
+hand-written.** A single happy-path manifest passes in every engine while the
+rule is wrong; the boundaries are where translations diverge. The grid therefore
+covers both sides of each boundary the rules turn on, including the two that are
+easiest to get wrong: an image with no tag (Kubernetes resolves it to the mutable
+`latest`, so it is not pinned) and a registry host that is a prefix of another
+host (`registry.example.evil` is not `registry.example`). The expectations are
+written by hand rather than derived from the reference implementation, because a
+test whose expectations come from the code under test proves only that the code
+agrees with itself.
+
+**A denial is credited to a rule, and an engine, from the API server's own
+message.** The API server names the webhook or the policy that refused the
+request, so attribution comes from the system under test rather than from what
+the check expected to fire. A refusal for any other reason - a typo in a
+manifest, a missing namespace - fails the check instead of scoring as a rule
+denial.
+
+### Why three engines
+
+Each exists because the others cannot cover its case:
+
+- **A ValidatingAdmissionPolicy** runs inside the API server. There is no webhook
+  to be unavailable, so a rule it carries cannot be lost to a webhook outage; it
+  is the strongest layer. It is scoped to the invariants CEL expresses without
+  out-of-band data, because a VAP parameter is a separate object with its own
+  failure mode.
+- **Gatekeeper** is the policy-as-data engine: org-specific rules, parameters,
+  and a constraint framework. Its validating webhook ships registered
+  `failurePolicy: Ignore`, so when it cannot answer, the API server admits what
+  it would have refused. The bed sets that value explicitly rather than
+  inheriting it, because a chart that changed its default would otherwise
+  silently change what the bed is proving.
+- **The backstop** is careenage's own webhook, registered `failurePolicy: Fail`:
+  when it cannot decide, it denies. It exists precisely because the main policy
+  webhook fails open, and it is built from this source tree rather than pulled
+  from a registry, so the rule set it enforces is the one in this repository.
+
+**A fail-closed backstop has to be shown closing the hole, not assumed to.** The
+proof stops the main engine's process, observes the API server admitting a
+workload that engine would have refused, and then shows the backstop refusing it
+while the main engine is still down. The failure mode is a fact about the live
+system, so it is polled for and bounded: a state that is never reached is a
+failure, not a pass. The same reasoning makes the backstop's own failure policy a
+variable in the proof: with no backend and `Fail`, even a compliant workload is
+refused; with the same object and `Ignore`, it is admitted. One field changes, the
+verdict flips.
+
+**A webhook that is answering cannot be disabled by its failure policy.** Failure
+policy decides what happens when a webhook cannot answer; it does not stop a
+webhook that can. Taking a webhook out of the picture means stopping its process -
+and waiting for the effect, because a terminating pod keeps serving and an
+established connection keeps working until it is gone.
+
+## The fidelity registry: a pass is worth what its oracle is worth
+
+**Every claim carries a positive case, a negative case, and where its verdict
+comes from.** "The replica behaves like production" is not one fact: some claims
+are observed directly, some only through an offline evaluator, and some are known
+to diverge. Recording which is which is the difference between a pass that means
+something and a pass that only looks like one.
+
+**Only a direct oracle earns `verified`, and the lint enforces it.** A claim that
+reads as stronger than it is is the failure this file exists to prevent, so the
+tag is not a matter of taste: an offline evaluator's agreement is
+`verified-by-proxy`, and a behaviour that differs from AWS is `divergent` with a
+note saying how. A divergence nobody can read is not recorded.
+
+**Every claim is calibrated against the bed it was measured on.** The block
+records the Kubernetes minor, the emulator digest, the pins and the hashes of the
+CRD schemas that matter. Change any of them - bump a chart, swap the emulator,
+edit a constraint template - and the lint fails until the claim is re-measured,
+because a claim calibrated against something else is not a claim about this bed.
+Refreshing the numbers is mechanical (`registry calibrate --write`); whether a
+claim is still verified is a human decision, so the tool refreshes the numbers and
+touches no tag.
+
+## Failures report the system's own account
+
+A rollout that times out says nothing on its own: the reason is in the cluster's
+account of it. So a failed install reports the workload state and the events from
+the namespace, and a failed admission check reports the API server's message
+rather than the exit status. The same rule applies to what a check asserts: the
+verb allowlist says what may run, ownership says where it may land, and the run
+identity says which cluster it is - all three are read back from the live system,
+never predicted from what was sent.

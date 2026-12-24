@@ -1,0 +1,315 @@
+package fidelity
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/forrestthomas/careenage/internal/execx"
+)
+
+// Source reports the facts a calibration is made of.
+//
+// Every method reads the system under test: the live API server for a CRD's
+// served schema, the container runtime for an image digest. Nothing here is
+// taken from the config the tool sent, because the whole point of a calibration
+// is that it describes what was actually run.
+type Source interface {
+	// Minor is the Kubernetes minor the bed's API server reports.
+	Minor(ctx context.Context) (string, error)
+	// EmulatorDigest is the emulator image's digest.
+	EmulatorDigest(ctx context.Context) (string, error)
+	// Pins are the versions this bed runs: the policy engine's chart, the pinned
+	// testers, the backstop's own image.
+	Pins(ctx context.Context) (map[string]string, error)
+	// CRDHash is the hash of a served CRD's schema.
+	CRDHash(ctx context.Context, name string) (string, error)
+}
+
+// LiveSource reads a calibration from a live bed.
+type LiveSource struct {
+	// Guard is the one guarded kubectl path, used to read CRDs.
+	Guard *execx.Guard
+	// MinorVersion is the live server minor, read from the API server rather
+	// than from the bed spec: the spec is a prediction, the server is the
+	// system under test.
+	MinorVersion string
+	// EmulatorImage is the emulator's image reference, resolved to a digest
+	// through the container runtime.
+	EmulatorImage string
+	// PinSet are the versions the bed runs.
+	PinSet map[string]string
+}
+
+// Minor implements Source.
+func (s LiveSource) Minor(context.Context) (string, error) { return s.MinorVersion, nil }
+
+// EmulatorDigest implements Source.
+func (s LiveSource) EmulatorDigest(ctx context.Context) (string, error) {
+	return ImageDigest(ctx, s.EmulatorImage)
+}
+
+// Pins implements Source.
+func (s LiveSource) Pins(context.Context) (map[string]string, error) {
+	if len(s.PinSet) == 0 {
+		return nil, fmt.Errorf("no pins to calibrate against")
+	}
+	return s.PinSet, nil
+}
+
+// CRDHash implements Source: it hashes the served schema of every version of the
+// CRD, in a stable order, so that a schema change is a calibration change.
+func (s LiveSource) CRDHash(ctx context.Context, name string) (string, error) {
+	if s.Guard == nil {
+		return "", fmt.Errorf("no guarded kubectl path to read CRD %s", name)
+	}
+	raw, err := s.Guard.Kubectl(ctx, "get", "crd", name, "-o", "json")
+	if err != nil {
+		return "", fmt.Errorf("read crd %s: %w", name, err)
+	}
+	var crd struct {
+		Spec struct {
+			Versions []struct {
+				Name   string         `json:"name"`
+				Schema map[string]any `json:"schema"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &crd); err != nil {
+		return "", fmt.Errorf("parse crd %s: %w", name, err)
+	}
+	if len(crd.Spec.Versions) == 0 {
+		return "", fmt.Errorf("crd %s serves no version", name)
+	}
+	sort.Slice(crd.Spec.Versions, func(i, j int) bool { return crd.Spec.Versions[i].Name < crd.Spec.Versions[j].Name })
+	parts := make([]any, 0, len(crd.Spec.Versions))
+	for _, v := range crd.Spec.Versions {
+		parts = append(parts, map[string]any{"version": v.Name, "schema": v.Schema})
+	}
+	// json.Marshal sorts map keys, so the same schema always hashes the same.
+	canonical, err := json.Marshal(parts)
+	if err != nil {
+		return "", fmt.Errorf("canonicalise crd %s: %w", name, err)
+	}
+	sum := sha256.Sum256(canonical)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// ImageDigest resolves an image reference to a digest through the container
+// runtime. A locally built image has no repository digest, so its image ID is
+// used, which is a content hash of what was built.
+func ImageDigest(ctx context.Context, image string) (string, error) {
+	if image == "" {
+		return "", fmt.Errorf("no image to resolve")
+	}
+	out, err := execx.Command(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image)
+	if err != nil {
+		return "", fmt.Errorf("inspect image %s: %w", image, err)
+	}
+	id := strings.TrimSpace(string(out))
+	if id == "" {
+		return "", fmt.Errorf("image %s has no id", image)
+	}
+	return id, nil
+}
+
+// Drift is one calibration value that no longer matches the source.
+type Drift struct {
+	// ID is the check the value belongs to.
+	ID string
+	// Field names the calibration value, e.g. "pins/gatekeeper_chart".
+	Field string
+	// Recorded is what the registry says.
+	Recorded string
+	// Live is what the bed reports.
+	Live string
+}
+
+// String renders a drift for a log line.
+func (d Drift) String() string {
+	return fmt.Sprintf("%s: %s recorded %q, live %q", d.ID, d.Field, d.Recorded, d.Live)
+}
+
+// CheckCalibration recomputes every check's calibration from the source and
+// returns what no longer matches.
+//
+// This is the mechanism that makes a stale claim fail instead of quietly
+// continuing to read as verified: change the emulator, bump the policy engine's
+// chart, or change a served CRD schema, and every check calibrated against it
+// reports drift until it is re-measured.
+func CheckCalibration(ctx context.Context, reg *Registry, s Source) ([]Drift, error) {
+	minor, err := s.Minor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	digest, err := s.EmulatorDigest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pins, err := s.Pins(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Drift
+	for _, c := range reg.Checks {
+		cal := c.CalibratedAgainst
+		if cal.KubernetesMinor != minor {
+			out = append(out, Drift{c.ID, "kubernetes_minor", cal.KubernetesMinor, minor})
+		}
+		if cal.Emulator != "" && cal.Emulator != digest {
+			out = append(out, Drift{c.ID, "emulator", cal.Emulator, digest})
+		}
+		for _, k := range sortedKeys(cal.Pins) {
+			if live := pins[k]; live != cal.Pins[k] {
+				out = append(out, Drift{c.ID, "pins/" + k, cal.Pins[k], live})
+			}
+		}
+		for _, name := range sortedKeys(cal.CRDs) {
+			live, err := s.CRDHash(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			if live != cal.CRDs[name] {
+				out = append(out, Drift{c.ID, "crds/" + name, cal.CRDs[name], live})
+			}
+		}
+	}
+	return out, nil
+}
+
+// Recalibrate refreshes every check's calibration from the source.
+//
+// It changes no tag and records no evidence: it says what the bed measures, and
+// whether a claim is still verified stays a human decision. A tool that
+// re-tagged its own claims would be exactly the kind of thing this registry
+// exists to prevent.
+func Recalibrate(ctx context.Context, reg *Registry, s Source) error {
+	minor, err := s.Minor(ctx)
+	if err != nil {
+		return err
+	}
+	digest, err := s.EmulatorDigest(ctx)
+	if err != nil {
+		return err
+	}
+	pins, err := s.Pins(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range reg.Checks {
+		cal := &reg.Checks[i].CalibratedAgainst
+		cal.KubernetesMinor = minor
+		if cal.Emulator != "" {
+			cal.Emulator = digest
+		}
+		cal.Pins = pins
+		for _, name := range sortedKeys(cal.CRDs) {
+			hash, err := s.CRDHash(ctx, name)
+			if err != nil {
+				return err
+			}
+			cal.CRDs[name] = hash
+		}
+	}
+	return nil
+}
+
+// Marshal renders a registry as YAML.
+func Marshal(reg *Registry) ([]byte, error) {
+	raw, err := yaml.Marshal(reg)
+	if err != nil {
+		return nil, fmt.Errorf("render registry: %w", err)
+	}
+	return raw, nil
+}
+
+// WriteCalibration updates the calibration blocks in a registry FILE, in place,
+// leaving everything else - including the comments - as the human wrote it.
+//
+// The values are replaced node by node rather than by re-rendering the struct,
+// because the comments in a registry are the reasoning: a tool that re-rendered
+// the file would delete the part a person wrote to explain the numbers.
+func WriteCalibration(path string, reg *Registry) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read registry %s: %w", path, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse registry %s: %w", path, err)
+	}
+	if len(doc.Content) == 0 {
+		return fmt.Errorf("registry %s is empty", path)
+	}
+	checks := mappingValue(doc.Content[0], "checks")
+	if checks == nil || checks.Kind != yaml.SequenceNode {
+		return fmt.Errorf("registry %s has no checks sequence", path)
+	}
+	for _, check := range checks.Content {
+		idNode := mappingValue(check, "id")
+		if idNode == nil {
+			return fmt.Errorf("registry %s has a check with no id", path)
+		}
+		c, err := reg.CheckByID(idNode.Value)
+		if err != nil {
+			return err
+		}
+		cal := mappingValue(check, "calibrated_against")
+		if cal == nil {
+			return fmt.Errorf("check %s has no calibration block", c.ID)
+		}
+		var replacement yaml.Node
+		if err := replacement.Encode(c.CalibratedAgainst); err != nil {
+			return fmt.Errorf("render calibration for %s: %w", c.ID, err)
+		}
+		*cal = replacement
+	}
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return fmt.Errorf("render registry %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		return fmt.Errorf("write registry %s: %w", path, err)
+	}
+	return nil
+}
+
+// mappingValue returns the value node for a key in a YAML mapping node.
+func mappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// Summarise renders the registry as a table: what is claimed, and what it is
+// worth.
+func Summarise(reg *Registry) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-42s %-18s %-11s %s\n", "CHECK", "TAG", "ORACLE", "CLAIM")
+	for _, c := range reg.Checks {
+		fmt.Fprintf(&b, "%-42s %-18s %-11s %s\n", c.ID, c.Tag, c.Oracle, c.Claim)
+	}
+	return b.String()
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

@@ -286,6 +286,16 @@ func (b *Bed) Verify(ctx context.Context) error {
 	}, b.allowedHosts)
 }
 
+// Minor reads the live API server's minor, which is what a calibration records:
+// the bed spec's minor is a prediction, the server's is the system under test.
+func (b *Bed) Minor(ctx context.Context) (string, error) {
+	id, err := b.substrate.Identity(ctx, b.Name)
+	if err != nil {
+		return "", err
+	}
+	return id.Minor, nil
+}
+
 // Down stops the emulator and destroys the cluster. There is no deleting inside
 // the cluster: the whole bed goes away and is recreated for a clean start.
 func (b *Bed) Down(ctx context.Context) error {

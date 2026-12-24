@@ -20,34 +20,55 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1 and 2 are complete and proven green** (see `## Proofs`). All work
-is on branch **`milestone-1-guarded-bed`**, which is also what `main` points at
-(initial import — same commit). Future work goes on a new branch and lands via PR.
+Milestones **1, 2 and 3 are complete and proven green** (see `## Proofs`). All work
+is on branch **`milestone-3-policy-registry`**, which is not yet merged to `main`
+(`main` still points at the milestone-2 import). Future work goes on a new branch
+and lands via PR.
 
 ```
+<milestone 3 head> Milestone 3: policy and fidelity registry
+cec99e6 Policy: one rule set, three translations, one value grid
+c250007 Policy: install the layer into a bed, and a fail-closed backstop webhook
+fd6b8cb Pin the offline policy tools by artifact digest
 bc1b35b Milestone 2: ACK and kro reconcile against the emulator
-9cf5ebe Rename drydock -> careenage; finish milestone 1
-e8e92f6 Milestone 1: guarded bed proven green; fix floci banner match
-6228760 Scaffold drydock core: guards, config, substrate, emulator seam, bed lifecycle
 ```
 
-## Next: milestone 3 (from goal.md)
+## Next: milestone 4 (from goal.md)
 
-> **Policy and fidelity registry.** Admission policies are tested with positive
-> and negative cases, including a fail-closed backstop webhook for when the main
-> policy webhook fails open. The fidelity registry, its schema, its lint and the
-> calibration hashes are in place.
+> **Drift.** CRD snapshots are read from a read-only real context (in tests, a
+> second kind cluster stands in). The drift check gates the suite, the allowlist
+> is enforced, and controller fingerprinting works.
 
-Named tools from goal.md: **Gatekeeper** (including `gator`), **Kyverno CLI**,
-**ValidatingAdmissionPolicy**; assertions via **Chainsaw**. The fidelity registry
-is a schema-validated YAML file with lint in CI: each check has a positive case, a
-negative case, an oracle, a tag (`undefined` … `verified`), and a
-`calibrated_against` block hashing the emulator digest, pins and CRDs.
+What that means in this tree: a `snapshot` command that is the only code allowed
+to touch a real context (allowlisted context only, never Secrets, pod specs or
+logs), a versioned schema-validated manifest that can be committed, a drift check
+that compares the served CRDs against that manifest with a reason-bearing
+allowlist, and controller fingerprinting by hashed CRD schema. The fidelity
+registry already carries CRD schema hashes (`crds:` in each `calibrated_against`
+block), so the drift check should reuse that hashing rather than invent a second
+one.
+
+## What milestone 3 added
+
+- `internal/policy` — the rule set, its translations (rego for Gatekeeper, CEL for
+  the VAP and Kyverno), the Go reference evaluator the backstop runs, the value
+  grid, the rendered in-cluster objects, and the offline differential runner.
+- `cmd/careenage-webhook` — the fail-closed admission webhook, built from this
+  source tree, loaded into the bed's nodes and registered `failurePolicy: Fail`.
+- `internal/fidelity` + `fidelity/{schema.json,registry.yaml}` — the registry, its
+  schema validation, its lint, and the calibration hashes with drift detection.
+- `internal/tools` — the pinned testers (gator, Kyverno CLI, Chainsaw), each
+  verified against the SHA-256 of its exact artifact.
+- `configs/policy-bed.yaml`, `test/chainsaw/policy/`, `test/integration/milestone3.sh`.
+
+New commands: `policy test|grid|verify`, `registry lint|show|calibrate`,
+`tools install|list`, and `bed up --source-dir` (needed to build the backstop).
 
 ## Layout
 
 ```
-cmd/careenage             CLI (bed up/down, verify, kubectl) + exit-code contract
+cmd/careenage             CLI + exit-code contract
+cmd/careenage-webhook     the fail-closed admission webhook a bed runs in-cluster
 internal/exitcode         the one exit-code contract (0/1/2/3/4)
 internal/config           org config (all org-specific values)
 internal/bedspec          declarative bed spec (topology only)
@@ -56,10 +77,17 @@ internal/guard            run identity + four-point pre-write check
 internal/execx            the one guarded kubectl/helm path + ownership guard
 internal/substrate        Substrate interface (+ kind implementation)
 internal/emulator         emulator seam (+ floci implementation, IAM provisioning)
-internal/addons           ACK + kro installers
-internal/bed              bed lifecycle
+internal/addons           ACK + kro + Gatekeeper installers
+internal/policy           rule set, engine translations, value grid, backstop, verify
+internal/fidelity         fidelity registry: schema, lint, calibration, drift
+internal/tools            pinned testers (gator, Kyverno CLI, Chainsaw)
+internal/bed              bed lifecycle (incl. the policy layer install)
 configs/example-org.yaml  example org config (fictional "acme")
-configs/example-bed.yaml  example bed spec
+configs/example-bed.yaml  example bed spec (milestones 1-2)
+configs/policy-bed.yaml   bed with the admission-policy layer
+fidelity/schema.json      the registry's contract
+fidelity/registry.yaml    what the replica claims, and what each claim is worth
+test/chainsaw/policy      declarative assertions run against a live bed
 test/integration/*.sh     milestone proofs
 docs/DESIGN.md            why each principle exists
 docs/KNOWN-LIMITS.md      what the replica does not reproduce
@@ -74,6 +102,14 @@ go build -o careenage ./cmd/careenage
 ./careenage verify   --config configs/example-org.yaml --name bed1
 ./careenage kubectl  --config configs/example-org.yaml --name bed1 -- get nodes
 ./careenage bed down --config configs/example-org.yaml --name bed1
+
+# The policy layer (needs --source-dir to build the backstop webhook's image).
+./careenage tools install
+./careenage bed up        --config configs/example-org.yaml --bed configs/policy-bed.yaml --name bed3
+./careenage policy test   --config configs/example-org.yaml
+./careenage policy verify --config configs/example-org.yaml --name bed3
+./careenage registry lint --name bed3
+./careenage bed down      --config configs/example-org.yaml --name bed3
 ```
 
 State (run identity, kubeconfigs) lives outside the repo, default `~/.careenage`,
@@ -89,7 +125,15 @@ test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace writ
                                  # delete, caller --context, foreign cluster -> 4
 test/integration/milestone2.sh   # ACK s3/iam/sqs + kro reconcile against floci;
                                  # scoped SQS user allowed in-grant, denied outside
+test/integration/milestone3.sh   # offline differential (gator + Kyverno CLI), the
+                                 # policy bed, the grid through the API server,
+                                 # Chainsaw, the fail-open/fail-closed scenario,
+                                 # and the registry lint + its tampered-hash control
 ```
+
+`milestone3.sh` needs `docker`, `kind`, `kubectl`, `helm` and `go`; the pinned
+testers are downloaded by `careenage tools install` (cached in `$CAREENAGE_TOOLS`,
+default `~/.careenage/tools`).
 
 ## Environment prerequisites
 
@@ -135,6 +179,37 @@ forrestbthomas", the alias or key has been lost and must be re-checked.
   hijacked), and `allow_unsafe_aws_endpoint_urls` for `http://`; S3 also needs
   path-style addressing.
 - **aws-cli < 2.13 ignores `AWS_ENDPOINT_URL`** — always pass `--endpoint-url`.
+- **The policy webhook's namespace carries the restricted Pod Security profile.**
+  Gatekeeper's chart labels the namespace it is installed into with the restricted
+  PSA labels, so any pod installed there must satisfy the restricted profile
+  (allowPrivilegeEscalation false, capabilities drop ALL, runAsNonRoot, seccomp
+  RuntimeDefault). A missing field is an API-server refusal, not a policy denial,
+  and it costs a full bed bring-up to find - so a unit test pins the backstop's
+  own pod spec.
+- **Failure policy does not disable a webhook that is answering.** It only decides
+  what happens when the webhook cannot answer. Taking a webhook out means stopping
+  its process.
+- **Removing a Service's endpoints does not stop admission calls.** The API server
+  reuses its established connection and the kernel keeps the mapping, so the
+  webhook keeps answering. Wait for the *observed effect* (the verdict changing),
+  never for the object.
+- **A terminating pod keeps serving.** Scaling a webhook's deployment to zero is
+  not enough on its own; poll until the effect appears, bounded.
+- **helm resolves a `--repo` chart by its bare name.** `--repo URL chart` works;
+  `--repo URL repo/chart` fails with "version not found".
+- **Gatekeeper's chart installs two webhooks**: `validation.gatekeeper.sh`
+  (Ignore by default) and `check-ignore-label.gatekeeper.sh` (Fail, matches
+  namespace CREATE/UPDATE). With the controller down, namespace creation is
+  blocked.
+- **Kyverno v1.20 removed execution of the legacy `kyverno.io/v1 ClusterPolicy`.**
+  The CLI refuses it outright; translate to `policies.kyverno.io/v1
+  ValidatingPolicy` (CEL).
+- **Gatekeeper's template compiler takes the classic rego dialect.**
+  `violation contains {"msg": msg} if {...}` fails to parse; use
+  `violation[{"msg": msg}] {...}`.
+- **A CEL string literal has no backslash-dot escape.** A host regex written with
+  an escaped dot looks right in Go and fails to compile in the engine; use plain
+  string operations instead.
 - **Never write a literal AWS secret-key assignment into a script.** The file
   writer redacts that pattern to `***`, silently corrupting the script and
   producing a FALSE PASS in a denial test. Build env vars with an indirection

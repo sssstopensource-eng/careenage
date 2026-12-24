@@ -4,14 +4,27 @@ Documented from day one rather than discovered later. Each limit is a place the
 replica is knowingly not like the real thing; the fidelity registry records the
 ones that affect a check.
 
+## The substrate
+
 - **No in-place control-plane upgrade.** kind creates each Kubernetes minor
   fresh, so there is no in-place control-plane upgrade and no managed add-ons.
 - **No Karpenter, Cilium, IRSA or Pod Identity reconciliation.**
 - **Endpoint propagation is near-instant.** kind is kinder than EKS to rolling
   updates, because endpoints settle faster than they do in a real cluster.
-- **The emulator's IAM and resource-policy semantics diverge from AWS in places.**
-  Each divergence is recorded in the registry as `divergent`. Verified so far
-  (floci 2.7.0):
+- **inotify limits.** Five or more kind nodes need raised inotify limits.
+- **Docker VM memory caps concurrent beds.** Report it rather than letting a bed
+  get OOM-killed.
+- **A sleeping host pauses runs.**
+- **The registry mirror is a plain registry, not a proxy.** When a bed enables
+  `registries.mirror`, containerd is pointed at a local registry for the
+  production host, but images must be pushed into it under that host's path; it
+  does not transparently proxy pulls.
+
+## The emulator
+
+- **The emulator's IAM and resource-policy semantics diverge from AWS in
+  places.** Each divergence is recorded in the registry as `divergent`. Verified
+  so far (floci 2.7.0):
   - Enforcement is deny-by-default and evaluates identity-based policies, so a
     scoped user is denied both an ungranted action in a service it *is* granted
     and any other service. This is the behaviour milestone 2 relies on.
@@ -20,13 +33,6 @@ ones that affect a check.
     action on a *different* service (observed: SQS), so the authorization
     decision names the wrong service. Claim IAM coverage only for services floci
     models; treat the rest as `divergent`.
-- **Shared real registries are risky.** Pulling images through a shared real
-  registry can import vulnerable tags into it; prefer upstream pulls into the
-  local registry.
-- **inotify limits.** Five or more kind nodes need raised inotify limits.
-- **Docker VM memory caps concurrent beds.** Report it rather than letting a bed
-  get OOM-killed.
-- **A sleeping host pauses runs.**
 - **ACK against a local endpoint needs three settings, not one.** The endpoint
   override, a separate identity/STS endpoint (otherwise the controller's startup
   `GetCallerIdentity` is hijacked), and the "allow unsafe endpoint URL" flag for
@@ -34,10 +40,57 @@ ones that affect a check.
 - **kro is cloud-neutral.** It composes Kubernetes resources, so it reaches the
   emulator only through the ACK controllers (an ACK CR in a resource graph), not
   by talking to the emulator directly.
-- **The registry mirror is a plain registry, not a proxy.** When a bed enables
-  `registries.mirror`, containerd is pointed at a local registry for the
-  production host, but images must be pushed into it under that host's path; it
-  does not transparently proxy pulls.
-- **Not yet built (declared but not honoured):** KWOK nodes (milestone 6),
-  add-ons, and emulator IAM users/policies (milestone 2). Declaring a KWOK node
-  is refused at load time rather than silently ignored.
+
+## The policy layer
+
+- **The policy webhook's namespace carries the restricted Pod Security
+  profile.** Gatekeeper's chart labels the namespace it is installed into with
+  the restricted PSA labels, so every pod careenage installs there must satisfy
+  the restricted profile (the backstop does, and a unit test pins that). The
+  consequence is broader than it looks: a bed that installs the policy layer and
+  an add-on whose pods are not restricted-compliant will see that add-on's pods
+  refused by the API server, not by a policy.
+- **An established webhook connection survives endpoint removal.** Removing a
+  Service's endpoints does not stop admission calls: the API server reuses its
+  established connection and the kernel keeps the mapping, so a webhook keeps
+  answering after its endpoints are gone. Taking a webhook out of the picture
+  means stopping its process - and then waiting for the observed effect, because
+  a terminating pod keeps serving until it exits.
+- **Gatekeeper's validating webhook fails open by default.** `failurePolicy:
+  Ignore` is the chart's default and the bed sets it explicitly. A hardened
+  platform is expected to run it fail-closed; the bed runs it fail-open
+  deliberately, because that misconfiguration is what the fail-closed backstop
+  exists to cover. Recorded in the registry as `divergent`.
+- **Gatekeeper's chart registers a second, fail-closed webhook.**
+  `check-ignore-label` matches namespace CREATE and UPDATE, so while the
+  controller is down, creating a namespace is refused. That is what a
+  fail-closed webhook does when its backend is gone, and it is why careenage's
+  own backstop excludes the system namespaces and careenage's own.
+- **The policy layer does not police the namespaces it runs in.** `kube-system`
+  and `careenage-system` are excluded, along with the cluster's own storage
+  plugin. kube-proxy, the CNI and the storage plugin run privileged and on the
+  host network by design, and a fail-closed backstop that matched careenage's own
+  namespace could refuse the very pods that answer it. Workloads a policy layer
+  is proven against land in `careenage-workloads` instead.
+- **Kyverno v1.20 removed execution of the legacy policy type.** The CLI refuses
+  a `kyverno.io/v1 ClusterPolicy` outright, so the Kyverno translation is a
+  `policies.kyverno.io/v1 ValidatingPolicy` with CEL validations. Its verdicts
+  come from a CLI evaluation, not from a cluster, which is why the registry tags
+  that claim `verified-by-proxy`.
+- **Gatekeeper's template compiler takes the classic rego dialect.** The newer
+  `contains ... if` spelling is rejected with a parse error at the rule head; the
+  `[{"msg": msg}]` form is what it accepts.
+- **A CEL string literal has no `\.` escape.** A host regex written as
+  `'^registry\.example/...'` fails to compile in the engine while looking correct
+  in the Go source. The provenance predicate uses plain string operations
+  instead, which is also exact.
+
+## Not yet built
+
+- **KWOK nodes** (milestone 6) are refused at load time rather than silently
+  ignored.
+- **Whole-platform replay** (milestone 5), **CRD drift** (milestone 4) and the
+  **CI adapters** (milestone 7) are not built yet.
+- **The registry's snapshots** and the read-only `snapshot` command from a real
+  context (milestone 4) do not exist yet, so every calibration today comes from a
+  bed.

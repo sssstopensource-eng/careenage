@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/forrestthomas/careenage/internal/addons"
 	"github.com/forrestthomas/careenage/internal/bed"
 	"github.com/forrestthomas/careenage/internal/bedspec"
 	"github.com/forrestthomas/careenage/internal/config"
 	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/exitcode"
+	"github.com/forrestthomas/careenage/internal/fidelity"
 	"github.com/forrestthomas/careenage/internal/policy"
 	"github.com/forrestthomas/careenage/internal/tools"
 )
@@ -42,6 +44,8 @@ func run(args []string) exitcode.Code {
 		err = runTools(ctx, args[1:])
 	case "policy":
 		err = runPolicy(ctx, args[1:])
+	case "registry":
+		err = runRegistry(ctx, args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return exitcode.Pass
@@ -270,6 +274,131 @@ func runPolicy(ctx context.Context, args []string) error {
 	}
 }
 
+// runRegistry inspects and lints the fidelity registry.
+//
+// `lint` is the CI entry point: it validates the registry against its schema,
+// applies the rules a schema cannot express, and - when a bed is named -
+// recomputes every calibration hash from that bed. A stale calibration is a
+// failure, because a claim calibrated against something else is not a claim
+// about this bed.
+func runRegistry(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return exitcode.Refusedf("registry needs a subcommand: lint, show or calibrate")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("registry "+sub, flag.ContinueOnError)
+	name := fs.String("name", "", "bed to calibrate against (lint, calibrate)")
+	stateDir := fs.String("state-dir", defaultStateDir(), "state directory")
+	registryPath := fs.String("registry", filepath.Join("fidelity", "registry.yaml"), "path to the fidelity registry")
+	schemaPath := fs.String("schema", filepath.Join("fidelity", "schema.json"), "path to the registry schema")
+	write := fs.Bool("write", false, "update the registry's calibration blocks in place (calibrate)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+	reg, err := fidelity.Load(*registryPath, *schemaPath)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "show":
+		fmt.Print(fidelity.Summarise(reg))
+		return nil
+	case "lint":
+		findings := fidelity.Lint(reg)
+		for _, f := range findings {
+			fmt.Fprintf(os.Stderr, "%s: %s\n", f.ID, f.Problem)
+		}
+		if len(findings) > 0 {
+			return fmt.Errorf("registry lint: %d findings", len(findings))
+		}
+		fmt.Printf("registry: %d checks satisfy the schema and the lint\n", len(reg.Checks))
+		if *name == "" {
+			fmt.Println("note: no --name given, so the calibration was not checked against a live bed")
+			return nil
+		}
+		src, err := registrySource(ctx, *name, *stateDir)
+		if err != nil {
+			return err
+		}
+		drifts, err := fidelity.CheckCalibration(ctx, reg, src)
+		if err != nil {
+			return err
+		}
+		for _, d := range drifts {
+			fmt.Fprintln(os.Stderr, d.String())
+		}
+		if len(drifts) > 0 {
+			return fmt.Errorf("registry lint: %d calibration values no longer match bed %s", len(drifts), *name)
+		}
+		fmt.Printf("calibration: every recorded hash matches bed %s\n", *name)
+		return nil
+	case "calibrate":
+		if *name == "" {
+			return exitcode.Refusedf("--name is required")
+		}
+		src, err := registrySource(ctx, *name, *stateDir)
+		if err != nil {
+			return err
+		}
+		if err := fidelity.Recalibrate(ctx, reg, src); err != nil {
+			return err
+		}
+		if *write {
+			if err := fidelity.WriteCalibration(*registryPath, reg); err != nil {
+				return err
+			}
+			fmt.Printf("calibration: updated %s from bed %s\n", *registryPath, *name)
+			return nil
+		}
+		raw, err := fidelity.Marshal(reg)
+		if err != nil {
+			return err
+		}
+		// Refreshing the numbers is mechanical; whether a claim is still
+		// verified stays a human decision, and no tag is touched here.
+		_, _ = os.Stdout.Write(raw)
+		return nil
+	default:
+		return exitcode.Refusedf("unknown registry subcommand %q", sub)
+	}
+}
+
+// registrySource builds a calibration source from a live bed.
+func registrySource(ctx context.Context, name, stateDir string) (fidelity.LiveSource, error) {
+	b, err := bed.Load(ctx, bed.Config{Name: name, StateDir: stateDir})
+	if err != nil {
+		return fidelity.LiveSource{}, err
+	}
+	minor, err := b.Minor(ctx)
+	if err != nil {
+		return fidelity.LiveSource{}, err
+	}
+	pins := map[string]string{"gatekeeper_chart": addons.GatekeeperChartVersion}
+	for _, tool := range tools.Names() {
+		pin, err := tools.PinFor(tool)
+		if err != nil {
+			return fidelity.LiveSource{}, err
+		}
+		pins[tool] = pin.Version
+	}
+	// The backstop's image is built per bed, so its digest is the calibration
+	// for careenage's own webhook code. A bed without a policy layer has none,
+	// and then the pin is simply absent - which the lint reports as drift for
+	// any check that recorded one.
+	if id, err := fidelity.ImageDigest(ctx, policy.BackstopImageTag(name)); err == nil {
+		pins["backstop_image"] = id
+	} else {
+		fmt.Fprintf(os.Stderr, "note: no %s image, so the backstop pin is not part of this calibration\n",
+			policy.BackstopImageTag(name))
+	}
+	return fidelity.LiveSource{
+		Guard:         b.Guard,
+		MinorVersion:  minor,
+		EmulatorImage: b.Emulator.ImageDigest(),
+		PinSet:        pins,
+	}, nil
+}
+
 // runTools installs the pinned external binaries careenage runs: gator and the
 // Kyverno CLI (offline policy tests) and Chainsaw (declarative assertions).
 // Each is verified against its SHA-256 pin before it is kept, and cached outside
@@ -437,6 +566,7 @@ Usage:
   careenage policy   test --config ORG.yaml
   careenage policy   grid [--dir DIR]
   careenage policy   verify --config ORG.yaml --name NAME [--test-dir DIR]
+  careenage registry lint [--name NAME] | show | calibrate --name NAME
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)

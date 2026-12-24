@@ -39,10 +39,10 @@ type Installer interface {
 // Gatekeeper is the add-on name for the main policy engine.
 const Gatekeeper = "gatekeeper"
 
-// gatekeeperChartVersion pins the policy engine's chart. The pin is recorded in
+// GatekeeperChartVersion pins the policy engine's chart. The pin is recorded in
 // the fidelity registry: a chart bump changes how a rule is evaluated, so it
 // must invalidate the calibration rather than pass silently.
-const gatekeeperChartVersion = "3.24.0"
+const GatekeeperChartVersion = "3.24.0"
 
 // gatekeeperRepo is where the pinned chart is published.
 const gatekeeperRepo = "https://open-policy-agent.github.io/gatekeeper/charts"
@@ -132,7 +132,7 @@ func (g gatekeeperInstaller) Install(ctx context.Context, env Env) error {
 	args := []string{
 		"upgrade", "--install", "gatekeeper", "gatekeeper",
 		"--repo", gatekeeperRepo,
-		"--version", gatekeeperChartVersion,
+		"--version", GatekeeperChartVersion,
 		"--namespace", env.Namespace, "--create-namespace",
 		"--wait", "--timeout", "5m",
 		"--set", "validatingWebhookFailurePolicy=Ignore",

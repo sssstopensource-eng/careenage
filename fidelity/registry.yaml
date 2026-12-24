@@ -1,0 +1,408 @@
+# The fidelity registry.
+#
+# One entry per thing this replica claims, with how far that claim can be
+# trusted. The file is validated against fidelity/schema.json and linted by
+# `careenage registry lint`, which also recomputes every calibration hash from a
+# live bed: a claim calibrated against something else is not a claim about this
+# bed, so a stale hash is a failure rather than a warning.
+#
+# Tags: undefined, unverified, verified, verified-by-proxy, divergent, real-only,
+# local-only. Only a direct oracle earns "verified" - the lint enforces it,
+# because a claim that reads as stronger than it is is the failure mode this file
+# exists to prevent.
+#
+# The calibrated_against blocks are maintained by
+# `careenage registry calibrate --name BED --write`, which refreshes the numbers
+# and touches no tag: whether a claim is still verified is a human decision.
+
+version: 1
+checks:
+    - id: bed-run-identity
+      claim: A bed carries a run identity that a real cluster cannot hold, so a run cannot be repointed at one.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The run id written into the cluster matches the local copy.
+        how: milestone1.sh runs the verify command, which reads the id back from the live cluster and exits 0.
+      negative:
+        what: A run pointed at a cluster with a different run id refuses instead of writing.
+        how: milestone1.sh creates a second kind cluster, points the tool at it, and requires exit 4.
+      evidence: test/integration/milestone1.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: guard-refuses-caller-targeting
+      claim: The guarded path owns the target, so a caller cannot supply a targeting flag such as --context, --kubeconfig, --server, --token or --as.
+      tag: verified
+      oracle: direct
+      positive:
+        what: An ordinary guarded call reaches the bed.
+        how: milestone1.sh runs a guarded get nodes against the bed and exits 0.
+      negative:
+        what: A caller-supplied targeting flag is refused with exit 4.
+        how: milestone1.sh passes --context and requires exit 4; internal/execx has a lint test that fails the build on any raw exec.Command outside the package.
+      evidence: test/integration/milestone1.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: guard-refuses-delete
+      claim: No verb outside the allowlist runs, so nothing deletes inside a cluster.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The verbs a proof needs are allowed.
+        how: milestone1.sh applies and reads objects through the guarded path.
+      negative:
+        what: A delete is refused with exit 4.
+        how: milestone1.sh runs a guarded delete and requires exit 4.
+      evidence: test/integration/milestone1.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: guard-write-needs-owned-namespace
+      claim: A write is confined to a namespace carrying this run's id; a write that cannot prove ownership is refused.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A write into the run's own namespace is allowed.
+        how: milestone1.sh writes into careenage-system and the policy proof writes into careenage-workloads.
+      negative:
+        what: A write into a namespace this run does not own is refused with exit 4.
+        how: milestone1.sh writes into a foreign namespace and requires exit 4.
+      evidence: test/integration/milestone1.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: emulator-iam-enforcement-on
+      claim: The emulator evaluates IAM policies, because enforcement is confirmed from its own startup banner rather than from the flag that was sent.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A mis-spelled or absent enforcement flag is detected rather than assumed.
+        how: internal/emulator/floci reads the container's own log for the banner, normalising the column padding, and fails if it is absent.
+      negative:
+        what: A scoped identity is denied an action outside its grant.
+        how: milestone2.sh calls S3 with the scoped SQS user's credentials and requires AccessDenied.
+      evidence: test/integration/milestone2.sh, internal/emulator/floci/floci_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: emulator-iam-scoped-user-denied-outside-grant
+      claim: A controller running as a scoped emulator user is denied outside its grant, and the denial names AccessDenied.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The scoped user can use the service it is granted.
+        how: milestone2.sh calls SQS ListQueues with the scoped user's credentials and requires success.
+      negative:
+        what: The same credentials are refused another service, for that reason and no other.
+        how: milestone2.sh requires AccessDenied specifically; any other failure is scored as a different problem, and an empty credential read refuses to score at all.
+      evidence: test/integration/milestone2.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: emulator-iam-deny-by-default
+      claim: Emulator IAM is deny-by-default and evaluates identity-based policies, so an ungranted action is refused rather than allowed.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A granted action on the scoped user's own service succeeds.
+        how: milestone2.sh's in-grant check.
+      negative:
+        what: An ungranted action on the same service is refused.
+        how: milestone2.sh's out-of-grant check returns AccessDenied.
+      evidence: test/integration/milestone2.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: emulator-unmodeled-service-misrouted
+      claim: A service the emulator does not model is evaluated as an action on a different service, so its authorization decision names the wrong service.
+      tag: divergent
+      oracle: direct
+      divergence: A call to an unmodeled service (observed - cloudsearch) is routed to another service's handler (observed - SQS), so the denial names the wrong service. AWS would evaluate the named service. Claim IAM coverage only for services floci models; treat the rest as divergent.
+      positive:
+        what: A modeled service evaluates as itself.
+        how: milestone2.sh's SQS and S3 checks.
+      negative:
+        what: An unmodeled service is refused, but for the wrong reason.
+        how: The denial for an unmodeled service names a different service, which is why this entry is divergent rather than verified.
+      evidence: docs/KNOWN-LIMITS.md
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: ack-controller-reconciles-against-emulator
+      claim: The ACK controllers reconcile a resource CR against the emulator, and the resource then exists in the emulator.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A Bucket, Queue and Policy CR reach ACK.ResourceSynced=True and the resources exist in the emulator.
+        how: milestone2.sh waits on each CR's own readiness condition, then lists the resources through the emulator's admin principal.
+      negative:
+        what: A scoped controller is refused outside its grant.
+        how: milestone2.sh's AccessDenied check with the SQS controller's credentials.
+      evidence: test/integration/milestone2.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: kro-composes-through-ack
+      claim: kro composes Kubernetes resources, and a composed ACK CR reconciles against the emulator.
+      tag: verified
+      oracle: direct
+      positive:
+        what: An instance of a ResourceGraphDefinition's generated kind produces an ACK Bucket that syncs and exists in the emulator.
+        how: milestone2.sh applies an RGD, waits for the generated CRD, applies an instance, and waits on the composed Bucket's ACK.ResourceSynced.
+      negative:
+        what: The composed resource is absent until the instance exists.
+        how: The bucket is asserted through the emulator after the instance is applied, and the proof fails if it never appears.
+      evidence: test/integration/milestone2.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: policy-image-provenance
+      claim: Every container image must come from the org registry and be pinned; an untagged image is refused, because Kubernetes resolves it to the mutable latest tag.
+      tag: verified
+      oracle: direct
+      positive:
+        what: An image from the org registry with an immutable tag or digest is admitted.
+        how: The value grid's clean-pod and image-digest-pinned cases are applied through the API server and admitted.
+      negative:
+        what: An image from another registry, a latest tag, an untagged image, and a host that merely starts with the registry's name are each refused, credited to this rule.
+        how: The grid's four provenance cases are refused with the rule named in the API server's own message.
+      evidence: test/integration/milestone3.sh, internal/policy/grid.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+        crds:
+            careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+            careenageworkloadhardening.constraints.gatekeeper.sh: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+            constrainttemplates.templates.gatekeeper.sh: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+    - id: policy-workload-hardening
+      claim: A privileged container, hostNetwork, or a hostPath volume is refused; absence and an explicit false are both admitted.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A pod with no privileged container, no host network and no hostPath volume is admitted, including one that sets privileged false explicitly.
+        how: The grid's clean-pod, privileged-explicitly-false and empty-dir-volume cases are admitted.
+      negative:
+        what: Each of the three invariants is refused on its own.
+        how: The grid's privileged-container, host-network and hostpath-volume cases are refused, credited to this rule.
+      evidence: test/integration/milestone3.sh, internal/policy/grid.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+        crds:
+            careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+            careenageworkloadhardening.constraints.gatekeeper.sh: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+            constrainttemplates.templates.gatekeeper.sh: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+    - id: policy-vap-cannot-fail-open
+      claim: A ValidatingAdmissionPolicy runs inside the API server, so a rule it carries is still enforced when every policy webhook is unreachable.
+      tag: verified
+      oracle: direct
+      positive:
+        what: With both webhook backends stopped and the backstop failing open, a hardening violation is still refused.
+        how: milestone3.sh stops both backends and requires the denial to name the ValidatingAdmissionPolicy.
+      negative:
+        what: A CEL type error is not mistaken for enforcement.
+        how: The proof reads status.typeChecking.expressionWarnings from the policy and requires it to be empty, because a type error under a fail-closed policy denies everything.
+      evidence: test/integration/milestone3.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: policy-backstop-fails-closed
+      claim: careenage's backstop webhook denies what it cannot decide, so a rule it carries is not lost when a webhook cannot answer.
+      tag: verified
+      oracle: direct
+      positive:
+        what: With the backstop's backend stopped and its failure policy left fail-closed, even a compliant workload is refused.
+        how: milestone3.sh scales the backstop to zero and requires a compliant pod to be refused with a failed call to the backstop's webhook.
+      negative:
+        what: The fail-closed property is what closes the hole, not the mere presence of the object.
+        how: milestone3.sh sets the same webhook's failure policy to Ignore, still with no backend, and requires the compliant workload to be admitted.
+      evidence: test/integration/milestone3.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+        crds:
+            careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+            careenageworkloadhardening.constraints.gatekeeper.sh: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+            constrainttemplates.templates.gatekeeper.sh: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+    - id: policy-backstop-covers-main-webhook-fail-open
+      claim: When the main policy webhook fails open, the rule it would have enforced is still refused by the backstop.
+      tag: verified
+      oracle: direct
+      positive:
+        what: With the main policy webhook's backend stopped, a forbidden workload is refused by the backstop and a compliant one is admitted.
+        how: milestone3.sh stops the main engine, requires the denial to name the backstop's webhook, and requires the compliant case to be admitted.
+      negative:
+        what: With the main webhook down and the backstop failing open too, the same forbidden workload is admitted - the fail-open is observed rather than assumed.
+        how: milestone3.sh polls until the API server admits it, bounded, and fails if that state is never reached.
+      evidence: test/integration/milestone3.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+        crds:
+            careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+            careenageworkloadhardening.constraints.gatekeeper.sh: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+            constrainttemplates.templates.gatekeeper.sh: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+    - id: policy-main-webhook-fails-open
+      claim: The main policy webhook is registered fail-open, so it admits what it would have refused whenever it cannot answer.
+      tag: divergent
+      oracle: direct
+      divergence: A hardened production platform is expected to register this webhook fail-closed. The bed registers it with failurePolicy Ignore deliberately, because that misconfiguration is what the fail-closed backstop exists to cover; a pass that relied on the webhook being up would not transfer.
+      positive:
+        what: While the engine is up, it refuses a forbidden workload itself.
+        how: milestone3.sh takes the backstop out of the way and requires the denial to name validation.gatekeeper.sh.
+      negative:
+        what: With the engine's backend stopped, a forbidden workload it would have refused is admitted.
+        how: milestone3.sh observes the admission, bounded, and fails if the fail-open state is never reached.
+      evidence: test/integration/milestone3.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+        crds:
+            careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+            careenageworkloadhardening.constraints.gatekeeper.sh: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+            constrainttemplates.templates.gatekeeper.sh: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+    - id: policy-translations-agree-offline
+      claim: The same rule set, compiled for Gatekeeper and for Kyverno, produces the same verdicts as the reference implementation on the whole value grid.
+      tag: verified-by-proxy
+      oracle: simulator
+      positive:
+        what: Both translations agree with the grid's hand-written expectations on every case.
+        how: The policy test command runs gator over the compiled rego and the Kyverno CLI over the compiled policy, and reports 13/13 and 28/28.
+      negative:
+        what: A deliberately broken translation turns the differential red.
+        how: internal/policy's negative control removes the mutable-tag check from the rego and requires gator to fail.
+      evidence: careenage policy test; internal/policy/policy_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: tool-pins-verified
+      claim: Every external binary careenage runs is pinned by the SHA-256 of its exact artifact and verified before use.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A matching artifact installs and runs.
+        how: internal/tools installs gator, the Kyverno CLI and Chainsaw, recording the digest each was verified against.
+      negative:
+        what: An artifact whose bytes do not match the pin is refused and nothing is written.
+        how: internal/tools' negative control serves a different archive and requires the install to fail with no binary on disk.
+      evidence: internal/tools/tools_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: registry-calibration-is-enforced
+      claim: A recorded calibration hash that no longer matches the bed fails the lint, so a stale claim cannot keep reading as verified.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A registry whose hashes match the live bed passes the lint.
+        how: The registry lint recomputes every recorded hash from the live cluster and the container runtime.
+      negative:
+        what: A tampered hash fails the lint.
+        how: milestone3.sh edits one recorded hash and requires the lint to fail, then restores it.
+      evidence: test/integration/milestone3.sh, internal/fidelity/registry_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0

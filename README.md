@@ -19,13 +19,18 @@ inspected and repaired before it goes back in.
 
 ## Status
 
-Milestones 1 and 2 are complete and proven green:
+Milestones 1, 2 and 3 are complete and proven green:
 
 1. **Guarded bed.** A declarative bed comes up (kind + floci with IAM enforcement
    on), the guards hold, and the tool refuses when pointed at a different cluster.
 2. **Controllers against the emulator.** The ACK controllers (s3, iam, sqs) and
    kro reconcile against floci, and the SQS controller runs as a scoped emulator
    user that is denied outside its grant.
+3. **Policy and fidelity registry.** One rule set compiled for three enforcement
+   engines, tested with positive and negative cases, including a fail-closed
+   backstop webhook for when the main policy webhook fails open — and a registry
+   that says what each pass is worth, with calibration hashes that fail the lint
+   when the bed moves under them.
 
 Not ready for adoption yet.
 
@@ -33,6 +38,7 @@ Not ready for adoption yet.
 
 ```
 cmd/careenage             the single binary (CLI + exit-code contract)
+cmd/careenage-webhook     the fail-closed admission webhook a bed runs in-cluster
 internal/exitcode         the one exit-code contract
 internal/config           the org config file (all org-specific values)
 internal/bedspec          the declarative bed spec
@@ -43,10 +49,17 @@ internal/substrate        the Substrate interface (create/destroy/kubeconfig/ide
 internal/substrate/kind   the kind implementation (v1)
 internal/emulator         the emulator seam
 internal/emulator/floci   the floci implementation (v1)
-internal/addons           the ACK and kro installers
+internal/addons           the ACK, kro and Gatekeeper installers
+internal/policy           the rule set, its engine translations and the value grid
+internal/fidelity         the fidelity registry: schema, lint and calibration
+internal/tools            the pinned testers (gator, Kyverno CLI, Chainsaw)
 internal/bed              bed lifecycle
 configs/example-org.yaml  the example org config the test suite runs against
 configs/example-bed.yaml  the example declarative bed spec
+configs/policy-bed.yaml   a bed with the admission-policy layer
+fidelity/schema.json      the registry's contract
+fidelity/registry.yaml    what the replica claims, and what each claim is worth
+test/chainsaw             declarative assertions run against a live bed
 test/integration          the milestone proofs
 ```
 
@@ -72,6 +85,61 @@ The bed provisions the user, takes its access key, and writes it into the cluste
 as a Secret the controller mounts. An add-on declares which scoped user it runs
 as; the default is the emulator's own admin principal.
 
+## Admission policy
+
+A rule set lives in the core; a bed says which rules and which engines. Each rule
+is compiled for every engine that carries it, and every engine is driven through
+one **value grid** whose expectations are hand-written — including the boundaries
+that are easy to get wrong, such as an untagged image (which Kubernetes resolves
+to the mutable `latest` tag) and a registry host that is a prefix of another
+host.
+
+Three engines, each with a job:
+
+- **ValidatingAdmissionPolicy** — in-process in the API server, so it cannot fail
+  open. It carries the object-shape rules CEL expresses without out-of-band data.
+- **Gatekeeper** — the policy-as-data engine, and the webhook whose fail-open the
+  backstop exists to cover. Its validating webhook is registered `Ignore`, which
+  is the chart's own default, written down explicitly so a chart that changes it
+  cannot quietly change what the bed is proving.
+- **The backstop** — careenage's own webhook, built from this source tree, loaded
+  into the bed's nodes and registered `Fail`. When it cannot decide, it denies.
+
+```sh
+# Cluster-free: the reference implementation, the compiled rego under gator, and
+# the compiled Kyverno policy under the Kyverno CLI, all against one grid.
+./careenage policy test --config configs/example-org.yaml
+
+# Against a live bed: every grid case through the API server, then the
+# declarative Chainsaw suites. Each denial is credited to a rule using the API
+# server's own message.
+./careenage policy verify --config configs/example-org.yaml --name bed3
+
+# The grid as manifests, for a caller that is not Go.
+./careenage policy grid --dir /tmp/grid
+```
+
+## The fidelity registry
+
+`fidelity/registry.yaml` is one entry per thing the replica claims: the claim,
+the positive and negative case that back it, where the verdict comes from (a
+direct observation, a dry run, an offline evaluator, an audit log), and a tag
+from `undefined` to `verified`. Only a direct oracle earns `verified` — the lint
+enforces that, because a claim that reads as stronger than it is is the failure
+this file exists to prevent.
+
+Every entry carries a `calibrated_against` block: the Kubernetes minor, the
+emulator digest, the pins, and the hashes of the CRD schemas that matter. Any
+change to those invalidates the entry, and the lint says so rather than letting a
+stale claim keep reading as verified.
+
+```sh
+./careenage registry show                        # what is claimed, and what it is worth
+./careenage registry lint                        # schema + the rules a schema cannot express
+./careenage registry lint --name bed3            # also recompute every hash from the bed
+./careenage registry calibrate --name bed3 --write   # refresh the numbers, touch no tag
+```
+
 ## Try it
 
 Requires Docker, Go 1.24+, `kind` and `kubectl` on PATH.
@@ -82,12 +150,20 @@ go build -o careenage ./cmd/careenage
 ./careenage verify   --config configs/example-org.yaml --name bed1
 ./careenage kubectl  --config configs/example-org.yaml --name bed1 -- get nodes
 ./careenage bed down --config configs/example-org.yaml --name bed1
+
+# A bed with the admission-policy layer (Gatekeeper, a ValidatingAdmissionPolicy
+# and the fail-closed backstop webhook).
+./careenage tools install
+./careenage bed up      --config configs/example-org.yaml --bed configs/policy-bed.yaml --name bed3
+./careenage policy test --config configs/example-org.yaml
+./careenage policy verify --config configs/example-org.yaml --name bed3
+./careenage registry lint --name bed3
+./careenage bed down    --config configs/example-org.yaml --name bed3
 ```
 
 The org config holds every org-specific value; the bed spec holds topology only.
 The repo ships an example of each for a fictional org ("acme"), and the test
-suite runs against them. The full milestone-1 proof is
-`test/integration/milestone1.sh`.
+suite runs against them.
 
 ## Exit codes
 
@@ -95,7 +171,7 @@ suite runs against them. The full milestone-1 proof is
 | --- | --- |
 | 0 | Pass |
 | 1 | The change fails |
-| 2 | The baseline (from-ref) fails or can't be checked |
+| 2 | The baseline (from-ref) fails or can't be checked; also `RUN INVALID`, a run that saw nothing |
 | 3 | Transient download failure; the only code CI retries |
 | 4 | Refused: wrong target, wrong minor or unsafe input |
 
@@ -105,3 +181,5 @@ Only 0 and 1 count as proof that a check ran.
 
 - `docs/DESIGN.md` — why each principle exists.
 - `docs/KNOWN-LIMITS.md` — what the replica does not reproduce, from day one.
+- `test/integration/milestone{1,2,3}.sh` — the proofs, each with its negative
+  controls.
