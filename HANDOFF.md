@@ -1,7 +1,7 @@
 # HANDOFF — careenage
 
 Entry point for a new session. Read this first, then `goal.md` (the authoritative
-spec), then start milestone 4.
+spec), then start milestone 5.
 
 ## What this is
 
@@ -20,72 +20,79 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1, 2 and 3 are complete and proven green** (see `## Proofs`). All of
-it is on branch **`milestone-3-policy-registry`**, pushed to both remotes and NOT
-yet merged: `main` (both remotes) still points at the milestone-2 import.
+Milestones **1, 2, 3 and 4 are complete and proven green** (see `## Proofs`).
 
-```
-8410be7 HANDOFF: record the milestone 3 head and the proof runtimes
-c233add Milestone 3: policy and fidelity registry, proven green
-c250007 Policy: install the layer into a bed, and a fail-closed backstop webhook
-cec99e6 Policy: one rule set, three translations, one value grid
-fd6b8cb Pin the offline policy tools by artifact digest
-bc1b35b Milestone 2: ACK and kro reconcile against the emulator   <- main
-```
+- `main` (both remotes) carries **milestones 1–3 plus the stale-kubeconfig fix**
+  (head `91dfecd`), fast-forwarded on both remotes.
+- **Milestone 4 is on branch `milestone-4-drift`**, pushed to both remotes and NOT
+  yet merged, so `main` does not yet include it. Open a PR/MR to land it:
+  - https://github.com/sssstopensource-eng/careenage/pull/new/milestone-4-drift
+  - https://gitlab.com/sssst.open.source/careenage/-/merge_requests/new?merge_request%5Bsource_branch%5D=milestone-4-drift
 
-Push verified: `8410be70…` is what `origin` and `gitlab` hold for the branch.
-Open a PR/MR from these links when the milestone should land:
+Next work goes on a new branch off `milestone-4-drift` (or off `main` once it is
+merged) and lands via PR.
 
-- https://github.com/sssstopensource-eng/careenage/pull/new/milestone-3-policy-registry
-- https://gitlab.com/sssst.open.source/careenage/-/merge_requests/new?merge_request%5Bsource_branch%5D=milestone-3-policy-registry
+## Next: milestone 5 (from goal.md)
 
-Next work goes on a new branch off `milestone-3-policy-registry` (or off `main`
-once it is merged) and lands via PR.
-
-## Next: milestone 4 (from goal.md)
-
-> **Drift.** CRD snapshots are read from a read-only real context (in tests, a
-> second kind cluster stands in). The drift check gates the suite, the allowlist
-> is enforced, and controller fingerprinting works.
+> **Replay framework.** Helm and Terraform replay from ref A to ref B over the
+> same state, with continuous probes, UID and generation comparison and `RUN
+> INVALID`. It ships with one reference replay, such as cert-manager or
+> Gatekeeper, plus its negative control.
 
 What that means in this tree:
 
-- A `snapshot` command that is the ONLY code allowed to touch a real kubeconfig
-  context: allowlisted by `config.ReadOnlyContexts` (empty list = no real access
-  possible), never reading Secrets, pod specs or logs, writing a versioned
-  manifest that can be committed.
-- A **drift check** that compares the served CRDs against that manifest and gates
-  the suite, with an allowlist whose entries carry a reason.
-- **Controller fingerprinting** by hashed CRD schema, for controllers that
-  publish no version.
+- Replay plugins with fixed hooks: baseline at from-ref, apply to-ref, probes,
+  state assertions, optional rollback, and a negative control. Shipping a new
+  replay should mean writing a plugin, not copying a tool.
+- Terraform ref extraction with a real HCL parser (`hashicorp/hcl`), **no regex**,
+  and a refusal for any Terraform that could reach a real cloud (a real provider
+  or a remote backend).
+- Continuous probes through the apply, then a bounded settle window; compare by
+  UID, generation and content hash, **never** `resourceVersion`.
+- `RUN INVALID` for a run that saw nothing (zero samples, both sides failing).
+- Replays record why they are faithful, where they diverge, and their evidence;
+  store evidence bundles as CI artifacts, not in git.
 
 Reuse what exists rather than inventing a second mechanism:
 
-- `internal/fidelity.(LiveSource).CRDHash` already hashes a CRD's served schemas
-  in a stable order (sorted versions, canonical JSON, sha256). The registry's
-  `crds:` blocks are hashes of the same shape.
-- `internal/execx.Guard` is the one path for external calls, and
-  `config.ContextAllowed` is the read-only-context allowlist; `docs/DESIGN.md`
-  explains why the guard is the only writer.
-- The registry's schema+lint pattern (`internal/fidelity`, `fidelity/schema.json`)
-  is the precedent for "a manifest with a schema and a lint that fails CI".
+- `internal/execx.Guard` is the one path for every external call (terraform and
+  chainsaw included); `internal/fidelity` is where a replay records its claims;
+  `internal/snapshot` is the precedent for "a manifest with a schema and a check
+  that fails CI".
 
-## What milestone 3 added
+## What milestone 4 added
 
-- `internal/policy` — the rule set, its translations (rego for Gatekeeper, CEL for
-  the VAP and Kyverno), the Go reference evaluator the backstop runs, the value
-  grid, the rendered in-cluster objects, and the offline differential runner.
-- `cmd/careenage-webhook` — the fail-closed admission webhook, built from this
-  source tree, loaded into the bed's nodes and registered `failurePolicy: Fail`.
-- `internal/fidelity` + `fidelity/{schema.json,registry.yaml}` — the registry (19
-  claims covering milestones 1-3), schema validation, lint, and calibration
-  hashes with drift detection.
-- `internal/tools` — the pinned testers (gator, Kyverno CLI, Chainsaw), each
-  verified against the SHA-256 of its exact artifact.
-- `configs/policy-bed.yaml`, `test/chainsaw/policy/`, `test/integration/milestone3.sh`.
+- `internal/snapshot` — the environment snapshot and the drift check:
+  - `Capture` reads a real environment through a read-only guard and refuses a
+    capture that saw no CRDs or no nodes.
+  - `Controllers` fingerprints each CRD's controller by its schema hash.
+  - `Check` compares a bed against a manifest; `Allowlist` (loaded with a required
+    reason per entry) turns an accepted difference green; `Unallowed` decides the
+    exit.
+  - `Load`/`Marshal` — a versioned, schema-validated manifest; an unknown version
+    is refused, not parsed best-effort.
+- `internal/fidelity` — `CRDSchemaHash` and `CRDInfosFromList`, the ONE definition
+  of a CRD fingerprint, now shared by the registry's calibration and the snapshot.
+  `ValidateAgainstSchema` is exported and reused for the manifest.
+- `internal/execx` — `Guard.ReadOnly()`: a guard for a real context that admits
+  reads only, drops the ownership checker (so no write can be proven), and refuses
+  reads of Secrets, pods and PDBs whatever the verb.
+- `cmd/careenage` — `snapshot capture` (gated by `readOnlyContexts`; an empty
+  allowlist refuses every context) and `snapshot drift`.
+- `snapshot/{schema.json,example-manifest.yaml,drift-allowlist.yaml}`.
+- `test/integration/milestone4.sh` — the proof.
+- Four new registry claims (19 → 23).
 
-New commands: `policy test|grid|verify`, `registry lint|show|calibrate`,
-`tools install|list`, and `bed up --source-dir` (needed to build the backstop).
+## What the stale-kubeconfig fix added (on `main`)
+
+A command against a bed that no longer exists now refuses with exit 4 and tells
+"no such bed" (no local state) from "stale state" (identity present, cluster
+gone). Root cause: kind's `kubeconfig.RemoveKIND` removes the cluster from a
+kubeconfig by **rewriting** the file, so a kubeconfig whose only entry was the bed
+survived as a 28-byte husk that read as client-go's "no configuration has been
+provided" (exit 1). `bed.Load` now checks the substrate's `Exists`; the kind
+substrate removes the kubeconfig on destroy; `Down` and `Up`'s rollback clear the
+bed's local state. Pinned by `internal/bed/load_test.go`.
 
 ## Layout
 
@@ -97,12 +104,13 @@ internal/config           org config (all org-specific values)
 internal/bedspec          declarative bed spec (topology only)
 internal/scrub            env scrubbing for every child process
 internal/guard            run identity + four-point pre-write check
-internal/execx            the one guarded kubectl/helm path + ownership guard
+internal/execx            the one guarded kubectl/helm path (+ ReadOnly for real contexts)
 internal/substrate        Substrate interface (+ kind implementation)
 internal/emulator         emulator seam (+ floci implementation, IAM provisioning)
 internal/addons           ACK + kro + Gatekeeper installers
 internal/policy           rule set, engine translations, value grid, backstop, verify
-internal/fidelity         fidelity registry: schema, lint, calibration, drift
+internal/fidelity         fidelity registry: schema, lint, calibration, CRD hashing
+internal/snapshot         environment snapshot (read-only capture) + the drift check
 internal/tools            pinned testers (gator, Kyverno CLI, Chainsaw)
 internal/bed              bed lifecycle (incl. the policy layer install)
 configs/example-org.yaml  example org config (fictional "acme")
@@ -110,6 +118,9 @@ configs/example-bed.yaml  example bed spec (milestones 1-2)
 configs/policy-bed.yaml   bed with the admission-policy layer
 fidelity/schema.json      the registry's contract
 fidelity/registry.yaml    what the replica claims, and what each claim is worth
+snapshot/schema.json      the snapshot manifest's contract
+snapshot/example-manifest.yaml  an example committed snapshot
+snapshot/drift-allowlist.yaml   accepted drift, each entry with a reason
 test/chainsaw/policy      declarative assertions run against a live bed
 test/integration/*.sh     milestone proofs
 docs/DESIGN.md            why each principle exists
@@ -128,6 +139,7 @@ go build -o careenage ./cmd/careenage
 bash test/integration/milestone1.sh                 # ~4 min
 bash test/integration/milestone2.sh                 # ~10 min
 bash test/integration/milestone3.sh                 # ~12 min
+bash test/integration/milestone4.sh                 # ~6 min
 ```
 
 Each prints `MILESTONE n PROOF: GREEN` and exits 0, and each ends by destroying
@@ -150,6 +162,11 @@ they are not.
 ./careenage policy verify --config configs/example-org.yaml --name bed3
 ./careenage registry lint --name bed3
 ./careenage bed down      --config configs/example-org.yaml --name bed3
+
+# The snapshot + drift. The snapshot is the ONLY command that touches a real
+# context; it is gated by readOnlyContexts (empty = no real access at all).
+./careenage snapshot capture --config configs/example-org.yaml --context acme-staging-admin --out snapshot/manifest.yaml
+./careenage snapshot drift   --config configs/example-org.yaml --name bed4 --manifest snapshot/manifest.yaml
 ```
 
 State (run identity, kubeconfigs, rendered objects) lives outside the repo,
@@ -158,9 +175,9 @@ default `~/.careenage`, override with `CAREENAGE_HOME`. Pinned testers live in
 
 ## Proofs
 
-All three are shell scripts; each needs Docker running and `kind`, `kubectl`,
-`helm`, `go` on PATH (milestones 1 and 2 also use `aws`). They create real
-clusters and are slow.
+All four are shell scripts; each needs Docker running and `kind`, `kubectl`,
+`helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestone 4 also uses
+`jq` and `ruby`). They create real clusters and are slow.
 
 ```sh
 test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace write,
@@ -171,13 +188,19 @@ test/integration/milestone3.sh   # offline differential (gator + Kyverno CLI), t
                                  # policy bed, the grid through the API server,
                                  # Chainsaw, the fail-open/fail-closed scenario, and
                                  # the registry lint + its tampered-value control
+test/integration/milestone4.sh   # a read-only capture from a stand-in context and
+                                 # controller fingerprinting; drift green; a changed
+                                 # schema and a phantom CRD -> red; an allowlisted
+                                 # difference -> green; a non-allowlisted context -> 4;
+                                 # a reasonless allowlist entry -> refused
 ```
 
 ## Environment prerequisites
 
 - **Docker Desktop running** (kind needs it). Its VM has a memory cap, and that
   cap is what limits concurrent beds: one bed is comfortable, two is not always.
-- Tools: `go` (1.24+), `kind`, `kubectl`, `helm`, `aws`, `gitleaks`, `glab`.
+- Tools: `go` (1.24+), `kind`, `kubectl`, `helm`, `aws`, `jq`, `ruby`,
+  `gitleaks`, `glab`.
 - **gitleaks is required by the pre-push hook** — install it (`brew install
   gitleaks`) or pushes are refused.
 - A global **pre-commit hook refuses commits on `main`/`master`** — always work on
@@ -203,7 +226,7 @@ thing to check.
 `Hi sssstopensource-eng!`). If a GitHub push fails with "denied to
 forrestbthomas", the alias or key has been lost and must be re-checked.
 
-## Pitfalls learned the hard way (read before milestone 4)
+## Pitfalls learned the hard way (read before milestone 5)
 
 Milestones 1-2:
 
@@ -226,6 +249,10 @@ Milestones 1-2:
   (see the tail of `test/integration/milestone2.sh`). Assert the *reason* a call
   failed (`AccessDenied`), not merely that it failed.
 - `Guard.Helm` must use `--kube-context` (helm), not `--context` (kubectl).
+- **floci's readiness is inferred from its log banner, not from the API
+  answering.** `bed up` can fail at IAM provisioning with a `Post ...: EOF` right
+  after the banner appears; it is a race, so retry. (A bounded retry around IAM
+  provisioning would be a real robustness fix if it recurs.)
 
 Milestone 3:
 
@@ -273,6 +300,28 @@ Milestone 3:
 - **Do not edit a running proof script.** bash reads a script incrementally, so
   editing `test/integration/*.sh` while it runs corrupts the running copy with a
   syntax error that looks like a real bug.
+
+Milestone 4:
+
+- **`jq` cannot parse YAML.** The snapshot manifest is YAML; a fixture that shells
+  out to `jq` fails with `Invalid numeric literal at line 1`. Use `ruby` (YAML +
+  JSON in its stdlib) to read or edit it. `jq` is fine on JSON — the CRD copy in
+  `milestone4.sh` uses it.
+- **The read-only guard drops ownership, so it can never write.** Use
+  `execx.Guard.ReadOnly()` for a real context; do not reuse a bed guard for the
+  capture. Its verb set is reads only, and reads of Secrets/pods/PDBs are refused
+  whatever the verb.
+- **The registry is calibrated to the POLICY bed (`bed3`).** `registry lint
+  --name bed3` (run by `milestone3.sh`) recomputes every claim's calibration
+  against that bed, so a new claim must either match bed3's values or carry only
+  pins that are identical on every bed (the tool pins + minor) with `crds: {}`.
+  Adding such a claim needs no recalibration; a source change to `internal/policy`
+  does.
+- **The drift proof's stand-in cluster is made to match by construction.** The
+  proof copies the bed's CRDs into a second kind cluster (server-side fields
+  stripped) so the stand-in's CRD surface equals the bed's; the negative controls
+  then tamper the manifest, not the cluster. A stand-in has kind's defaults, so a
+  claim about a real cluster is only as good as what was captured.
 
 Known warts (small, not yet fixed):
 
