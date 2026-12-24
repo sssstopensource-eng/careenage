@@ -11,7 +11,13 @@ supply, or a lint finding the write would introduce (`--force` overrides the
 first two, loudly); `WriteCalibration` writes a sibling temp file and renames it;
 and `Lint(reg, root)` now stats every evidence path that names a file. §2's
 version dispatch is **not** done — only its contract is written into the schema's
-description.
+description. A live recalibration has since run the whole path: it wrote
+`fidelity/registry.yaml` with the gates satisfied, and the lens is worth stating —
+because pins are replaced WHOLESALE from the calibrated bed, the write also gave
+every check the bed's full pin set, not just the value that had drifted. Additions
+are the safe direction (a pin can only invalidate more), but they do not survive a
+deliberately minimal pin set, which is the other half of the wholesale-replacement
+hazard §1 describes.
 
 ## 1. `calibrate --write` overwrites from whatever bed is named
 

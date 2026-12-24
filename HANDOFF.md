@@ -603,11 +603,17 @@ Milestone 6:
   apply reads as `RUN INVALID` ("saw nothing"). Related: the settle's poll wait is
   capped by the run's own deadline, so a large `--interval` can no longer make a
   settle block past its timeout.
-- **A registry claim can only pin what the bed has.** The KWOK bed has no policy
-  layer, so it has no backstop image; the milestone-6 claims therefore record no
-  `backstop_image` pin. They still calibrate against the POLICY bed (`bed3`),
-  which has every pin they record - so `milestone3.sh`'s `registry lint --name
-  bed3` checks them too.
+- **A registry claim can only pin what the bed has — and `calibrate --write`
+  writes the calibrated bed's whole pin set to EVERY check.** The KWOK bed has no
+  policy layer, so a claim authored against it records no `backstop_image`; but
+  pins are replaced wholesale from the bed named to `calibrate --write`, so one
+  recalibration against the policy bed (`bed3`) gave all 32 checks that bed's full
+  set (`backstop_image`, `kwok_chart`, the tool pins). That direction is safe — a
+  pin can only make a claim invalidate MORE often, never read stronger — but it
+  does mean a recalibration is a wider diff than the value that prompted it, and
+  a deliberately minimal pin set does not survive one. Claims still calibrate
+  against the POLICY bed (`bed3`), whose `registry lint --name bed3` (run by
+  `milestone3.sh`) checks them all.
 
 Milestone 7:
 

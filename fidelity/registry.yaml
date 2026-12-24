@@ -36,10 +36,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: guard-refuses-caller-targeting
       claim: The guarded path owns the target, so a caller cannot supply a targeting flag such as --context, --kubeconfig, --server, --token or --as.
@@ -55,10 +56,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: guard-refuses-delete
       claim: On the guarded path, no verb outside the allowlist runs, so the CLI's own kubectl and helm calls never delete inside a cluster. A declarative step run by another tool (a Chainsaw apply or assert inside a proof suite) is outside that guarantee; a lint keeps the shipped suites inside it.
@@ -74,10 +76,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: guard-write-needs-owned-namespace
       claim: A write is confined to a namespace carrying this run's id; a write that cannot prove ownership is refused.
@@ -93,10 +96,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: emulator-iam-enforcement-on
       claim: The emulator evaluates IAM policies, because enforcement is confirmed from its own startup banner rather than from the flag that was sent.
@@ -113,10 +117,11 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:04c1f9b8310626ad4f26daf51300c4f8f225d38b619a46d4ecd1a77cc57ad735
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: emulator-iam-scoped-user-denied-outside-grant
       claim: A controller running as a scoped emulator user is denied outside its grant, and the denial names AccessDenied.
@@ -133,10 +138,11 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:04c1f9b8310626ad4f26daf51300c4f8f225d38b619a46d4ecd1a77cc57ad735
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: emulator-iam-deny-by-default
       claim: Emulator IAM is deny-by-default and evaluates identity-based policies, so an ungranted action is refused rather than allowed.
@@ -153,10 +159,11 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:04c1f9b8310626ad4f26daf51300c4f8f225d38b619a46d4ecd1a77cc57ad735
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: emulator-unmodeled-service-misrouted
       claim: A service the emulator does not model is evaluated as an action on a different service, so its authorization decision names the wrong service.
@@ -174,10 +181,11 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:04c1f9b8310626ad4f26daf51300c4f8f225d38b619a46d4ecd1a77cc57ad735
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: ack-controller-reconciles-against-emulator
       claim: The ACK controllers reconcile a resource CR against the emulator, and the resource then exists in the emulator.
@@ -194,10 +202,11 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:04c1f9b8310626ad4f26daf51300c4f8f225d38b619a46d4ecd1a77cc57ad735
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: kro-composes-through-ack
       claim: kro composes Kubernetes resources, and a composed ACK CR reconciles against the emulator.
@@ -214,10 +223,11 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:04c1f9b8310626ad4f26daf51300c4f8f225d38b619a46d4ecd1a77cc57ad735
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: policy-image-provenance
       claim: Every container image must come from the org registry and be pinned; an untagged image is refused, because Kubernetes resolves it to the mutable latest tag.
@@ -233,10 +243,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
         crds:
             careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
@@ -256,10 +267,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
         crds:
             careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
@@ -279,10 +291,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: policy-backstop-fails-closed
       claim: careenage's backstop webhook denies what it cannot decide, so a rule it carries is not lost when a webhook cannot answer.
@@ -298,10 +311,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
         crds:
             careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
@@ -321,10 +335,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
         crds:
             careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
@@ -345,10 +360,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
         crds:
             careenageimageprovenance.constraints.gatekeeper.sh: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
@@ -368,10 +384,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: tool-pins-verified
       claim: Every external binary careenage runs is pinned by the SHA-256 of its exact artifact and verified before use.
@@ -387,10 +404,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: registry-calibration-is-enforced
       claim: A recorded calibration hash that no longer matches the bed fails the lint, so a stale claim cannot keep reading as verified.
@@ -406,10 +424,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: snapshot-read-only-refuses-real-writes
       claim: Capturing a real environment is read-only by construction - the snapshot never writes, and never reads Secrets, pod specs or logs.
@@ -425,10 +444,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: drift-crd-snapshot-gates-suite
       claim: A bed's served CRDs are compared against a committed snapshot manifest, and any difference not on the allowlist fails the run.
@@ -444,10 +464,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: drift-allowlist-carries-a-reason
       claim: An accepted drift must name the difference and give a reason; an allowlisted difference is reported but does not fail the run.
@@ -463,10 +484,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: controller-fingerprint-by-crd-schema
       claim: A controller that publishes no version is pinned by the SHA-256 of the CRD schema it serves - the same hash the fidelity registry records.
@@ -482,10 +504,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: replay-compares-by-uid-not-resourceversion
       claim: A replay compares state by UID, generation and content hash, so a recreation is caught and resourceVersion churn is not mistaken for a change.
@@ -501,10 +524,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: replay-run-invalid-when-it-sees-nothing
       claim: A replay that saw nothing is RUN INVALID (exit 2), never a pass - an empty baseline and a state that never settles both produce it.
@@ -520,10 +544,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: replay-probes-through-the-apply
       claim: Probes sample the state continuously through the apply, so a recreation mid-change is caught even when the final state looks unchanged.
@@ -539,10 +564,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: terraform-ref-read-with-a-real-parser-and-refused-when-unsafe
       claim: A Terraform ref is read with a real HCL parser (never a regex), and a ref that could reach a real cloud is refused (exit 4) before anything runs.
@@ -558,10 +584,11 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
+            kwok_chart: 0.3.0
             kyverno: v1.20.0
     - id: kwok-topology-materialised
       claim: A bed that declares simulated (KWOK) nodes reproduces the declared node topology - the nodes exist as Ready Node objects in their declared zones, and the run identity carries exactly that node set, so the topology is declared and checked rather than assumed.
@@ -577,6 +604,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -596,6 +624,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -615,6 +644,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -634,6 +664,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -653,6 +684,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
+            backstop_image: sha256:c009c3ca5cf08772941a4e26603acb6b1f62be99fe98085eba7a5c98bba603cc
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
