@@ -20,17 +20,12 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1, 2, 3 and 4 are complete and proven green** (see `## Proofs`).
+Milestones **1, 2, 3 and 4 are complete and proven green** (see `## Proofs`), and
+all of it is merged: `main` on both remotes is at `cefcc9b` and carries milestones
+1–4, including the stale-kubeconfig fix and the content-addressed image digest
+that makes the registry calibration stable across builds.
 
-- `main` (both remotes) carries **milestones 1–3 plus the stale-kubeconfig fix**
-  (head `91dfecd`), fast-forwarded on both remotes.
-- **Milestone 4 is on branch `milestone-4-drift`**, pushed to both remotes and NOT
-  yet merged, so `main` does not yet include it. Open a PR/MR to land it:
-  - https://github.com/sssstopensource-eng/careenage/pull/new/milestone-4-drift
-  - https://gitlab.com/sssst.open.source/careenage/-/merge_requests/new?merge_request%5Bsource_branch%5D=milestone-4-drift
-
-Next work goes on a new branch off `milestone-4-drift` (or off `main` once it is
-merged) and lands via PR.
+Next work goes on a new branch off `main` and lands via PR.
 
 ## Next: milestone 5 (from goal.md)
 
