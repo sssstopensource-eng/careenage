@@ -157,6 +157,20 @@ func verifyChainsaw(ctx context.Context, cfg VerifyConfig) error {
 	if cfg.TestDir == "" {
 		return exitcode.Refusedf("no test directory given")
 	}
+	// The suites are held to the guard's own standard before anything runs: a
+	// step that would delete, exec, or run an arbitrary command escapes the
+	// guarded path, so it is refused rather than allowed to make the registry's
+	// guard-refuses-delete claim quietly false.
+	findings, err := CheckChainsawSuites(cfg.TestDir)
+	if err != nil {
+		return fmt.Errorf("chainsaw suites: %w", err)
+	}
+	if len(findings) > 0 {
+		for _, f := range findings {
+			fmt.Fprintf(os.Stderr, "  %s\n", f.String())
+		}
+		return exitcode.Refusedf("%d chainsaw step(s) run outside the guarded path in %s", len(findings), cfg.TestDir)
+	}
 	if cfg.ChainsawBin == "" {
 		return exitcode.Refusedf("no chainsaw binary: run `careenage tools install`")
 	}

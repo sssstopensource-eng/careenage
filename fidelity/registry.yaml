@@ -56,7 +56,7 @@ checks:
             gator: v3.24.0
             kyverno: v1.20.0
     - id: guard-refuses-delete
-      claim: No verb outside the allowlist runs, so nothing deletes inside a cluster.
+      claim: On the guarded path, no verb outside the allowlist runs, so the CLI's own kubectl and helm calls never delete inside a cluster. A declarative step run by another tool (a Chainsaw apply or assert inside a proof suite) is outside that guarantee; a lint keeps the shipped suites inside it.
       tag: verified
       oracle: direct
       positive:
@@ -64,8 +64,8 @@ checks:
         how: milestone1.sh applies and reads objects through the guarded path.
       negative:
         what: A delete is refused with exit 4.
-        how: milestone1.sh runs a guarded delete and requires exit 4.
-      evidence: test/integration/milestone1.sh
+        how: milestone1.sh runs a guarded delete and requires exit 4; internal/policy.CheckChainsawSuites refuses a shipped Chainsaw suite whose steps would delete, exec, run an arbitrary command or a script, so a proof cannot step outside the guard it claims to measure.
+      evidence: test/integration/milestone1.sh, internal/policy/chainsaw_lint.go
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
