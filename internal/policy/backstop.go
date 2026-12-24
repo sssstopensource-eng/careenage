@@ -344,8 +344,15 @@ func BuildBackstopImage(ctx context.Context, sourceDir, tag string) (string, err
 	binary := filepath.Join(ctxDir, "careenage-webhook")
 	// The node runs linux; its architecture is the host's, because kind builds
 	// its node containers for the host platform.
+	//
+	// -buildvcs=false is load-bearing, not tidiness: by default Go stamps the
+	// binary with vcs.revision, vcs.time and vcs.modified, so the SAME source
+	// built at a different commit (or with a dirty tree) yields different bytes,
+	// a different image, and a calibration that no fresh build can satisfy.
+	// With it the binary is a function of the source alone, which is what makes
+	// the image ID a usable pin.
 	env := []string{"GOOS=linux", "GOARCH=" + runtime.GOARCH, "CGO_ENABLED=0"}
-	if _, err := execx.CommandDir(ctx, sourceDir, env, "go", "build", "-trimpath", "-o", binary, "./cmd/careenage-webhook"); err != nil {
+	if _, err := execx.CommandDir(ctx, sourceDir, env, "go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/careenage-webhook"); err != nil {
 		return "", fmt.Errorf("build careenage-webhook: %w", err)
 	}
 	dockerfile := filepath.Join(ctxDir, "Dockerfile")
