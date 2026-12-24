@@ -258,11 +258,14 @@ Milestone 3:
 
 - **A source change to the policy layer invalidates the registry calibration.**
   The backstop image digest is a calibration pin, and Go compiles the whole
-  `internal/policy` package into that image, so touching ANY file in it (even a
-  comment-free constant like the exempt-namespace list) changes the image ID and
-  `registry lint --name BED` then reports drift for every check. Expected
+  `internal/policy` package into that image, so touching ANY file that reaches it
+  (including `internal/execx`, which the policy package imports) changes the image
+  ID and `registry lint --name BED` then reports drift for every check. Expected
   sequence after such a change: bring a bed up, `careenage registry calibrate
-  --name BED --write`, then re-run `milestone3.sh`.
+  --name BED --write`, **commit the recalibrated registry**, then re-run
+  `milestone3.sh`. The image ID is now deterministic across builds (mtimes are
+  pinned; see below), so the recalibrated pin does hold for a later build — it was
+  NOT before, which is why this sequence used to be an endless loop.
 - **Failure policy does not disable a webhook that is answering.** It only decides
   what happens when the webhook cannot answer. To take a webhook out of the
   picture, stop its process.
@@ -322,6 +325,14 @@ Milestone 4:
   stripped) so the stand-in's CRD surface equals the bed's; the negative controls
   then tamper the manifest, not the cluster. A stand-in has kind's defaults, so a
   claim about a real cluster is only as good as what was captured.
+- **A locally built image's ID is not stable across builds unless its layer
+  mtimes are pinned.** The image ID is a digest of the image CONFIG, and a Docker
+  layer is a tar that records each entry's mtime, so a freshly built binary gave
+  the COPY layer a new digest on every build even when the bytes were identical.
+  That is why a policy bed could never satisfy a calibration recorded from an
+  identical earlier build. `internal/policy.BuildBackstopImage` now pins the
+  mtimes of what the image COPYs before `docker build`, and
+  `TestBackstopImageIsDeterministic` builds it twice and requires the same ID.
 
 Known warts (small, not yet fixed):
 
