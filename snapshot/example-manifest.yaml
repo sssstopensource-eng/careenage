@@ -1,0 +1,55 @@
+# Example environment snapshot for the fictional org "Acme".
+#
+# This is the shape `careenage snapshot capture` writes and `careenage snapshot
+# drift` reads. It is a record of a REAL environment, captured read-only, and it
+# is meant to be committed: the drift check compares a bed against this file, not
+# against a live cluster, so a bed can be checked with no real access at all.
+#
+# Adopters with no cluster access write this by hand. Every value is a fingerprint
+# (a sha256 of a CRD's served schemas), never a secret.
+
+version: 1
+
+# The kubeconfig context this was read from. It MUST have been on the org
+# config's readOnlyContexts allowlist, or the capture would have refused.
+context: acme-staging-admin
+
+# The Kubernetes minor the environment's API server reports.
+kubernetes_minor: "1.37"
+
+# Every CRD the environment serves, reduced to its name, served versions and a
+# schema hash. This is what the drift check compares.
+crds:
+  - name: constrainttemplates.templates.gatekeeper.sh
+    versions: [v1, v1beta1]
+    hash: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+  - name: careenageimageprovenance.constraints.gatekeeper.sh
+    versions: [v1beta1]
+    hash: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+  - name: careenageworkloadhardening.constraints.gatekeeper.sh
+    versions: [v1beta1]
+    hash: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+
+# Controllers pinned by the hash of the CRD schema they serve, for controllers
+# that publish no version. The fingerprint is the same hash a CRD carries above.
+controllers:
+  - name: constraints.gatekeeper.sh
+    crd: careenageimageprovenance.constraints.gatekeeper.sh
+    fingerprint: sha256:cc5116689f3475a67da012c5c43093473a2904c28c762904942acd0bc767fba2
+  - name: constraints.gatekeeper.sh
+    crd: careenageworkloadhardening.constraints.gatekeeper.sh
+    fingerprint: sha256:49e7d6fdb3aba17a378f4daa5af986eb87c4c38082f581c87b9321c77478c1ce
+  - name: templates.gatekeeper.sh
+    crd: constrainttemplates.templates.gatekeeper.sh
+    fingerprint: sha256:3cbebcfa0e02fdd46baa951e2919de6b57697f6a5f71e3e874c9bb8a81559ff0
+
+# Node shape. Recorded for the record; the drift check does NOT treat node counts
+# as drift, because a bed reproduces topology only where behaviour depends on it.
+topology:
+  nodes: 3
+  zones: [us-east-1a, us-east-1b, us-east-1c]
+
+# Admission policy kinds the environment serves, by kind and name.
+policies:
+  - kind: ValidatingWebhookConfiguration
+    name: gatekeeper-validating-webhook-configuration

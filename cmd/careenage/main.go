@@ -16,9 +16,11 @@ import (
 	"github.com/forrestthomas/careenage/internal/bedspec"
 	"github.com/forrestthomas/careenage/internal/config"
 	"github.com/forrestthomas/careenage/internal/emulator"
+	"github.com/forrestthomas/careenage/internal/execx"
 	"github.com/forrestthomas/careenage/internal/exitcode"
 	"github.com/forrestthomas/careenage/internal/fidelity"
 	"github.com/forrestthomas/careenage/internal/policy"
+	"github.com/forrestthomas/careenage/internal/snapshot"
 	"github.com/forrestthomas/careenage/internal/tools"
 )
 
@@ -46,6 +48,8 @@ func run(args []string) exitcode.Code {
 		err = runPolicy(ctx, args[1:])
 	case "registry":
 		err = runRegistry(ctx, args[1:])
+	case "snapshot":
+		err = runSnapshot(ctx, args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return exitcode.Pass
@@ -399,6 +403,159 @@ func registrySource(ctx context.Context, name, stateDir string) (fidelity.LiveSo
 	}, nil
 }
 
+// runSnapshot captures a manifest of a REAL environment and checks a bed
+// against one for drift.
+//
+// `capture` is the ONLY command that touches a real kubeconfig context. It is
+// gated by the org config's readOnlyContexts allowlist (an empty list refuses
+// every context), it reads through a read-only guard (reads only, and never
+// Secrets, pod specs or logs), and the manifest it writes is schema-validated
+// and meant to be committed.
+//
+// `drift` compares a bed's served CRDs against a committed manifest - never
+// against a live environment - and fails the run for any difference not covered
+// by an allowlist entry that carries a reason.
+func runSnapshot(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return exitcode.Refusedf("snapshot needs a subcommand: capture or drift")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("snapshot "+sub, flag.ContinueOnError)
+	common := registerCommon(fs)
+	contextName := fs.String("context", "", "the real kubeconfig context to read; must be on readOnlyContexts (capture)")
+	kubeconfig := fs.String("kubeconfig", "", "kubeconfig holding the context (capture; default $KUBECONFIG or ~/.kube/config)")
+	out := fs.String("out", "", "write the manifest here (capture; default stdout)")
+	manifestPath := fs.String("manifest", "", "the manifest to compare against (drift; required)")
+	schemaPath := fs.String("schema", filepath.Join("snapshot", "schema.json"), "the manifest schema (capture validates before writing, drift before reading)")
+	allowPath := fs.String("allowlist", filepath.Join("snapshot", "drift-allowlist.yaml"), "the drift allowlist (drift)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+	switch sub {
+	case "capture":
+		return runSnapshotCapture(ctx, common, *contextName, *kubeconfig, *out, *schemaPath)
+	case "drift":
+		return runSnapshotDrift(ctx, common, *manifestPath, *schemaPath, *allowPath)
+	default:
+		return exitcode.Refusedf("unknown snapshot subcommand %q", sub)
+	}
+}
+
+func runSnapshotCapture(ctx context.Context, common *commonFlags, contextName, kubeconfig, out, schemaPath string) error {
+	if common.configPath == "" {
+		return exitcode.Refusedf("--config is required")
+	}
+	if contextName == "" {
+		return exitcode.Refusedf("--context is required")
+	}
+	cfg, err := config.Load(common.configPath)
+	if err != nil {
+		return err
+	}
+	// The allowlist is the gate: an empty readOnlyContexts refuses every real
+	// context, so careenage cannot reach a real cluster until an adopter says
+	// which contexts are safe to read.
+	if !cfg.ContextAllowed(contextName) {
+		return exitcode.Refusedf("context %q is not on readOnlyContexts; a real context must be allowlisted before it can be read", contextName)
+	}
+	kcPath, err := resolveKubeconfig(kubeconfig)
+	if err != nil {
+		return err
+	}
+	guard := execx.New(kcPath, contextName).ReadOnly()
+	m, err := snapshot.Capture(ctx, snapshot.LiveSource{Guard: guard, ContextName: contextName})
+	if err != nil {
+		return err
+	}
+	raw, err := snapshot.Marshal(m)
+	if err != nil {
+		return err
+	}
+	// Validate before writing, so a manifest that could never be read back is
+	// never produced.
+	if _, err := snapshot.Load(writeTemp(raw), schemaPath); err != nil {
+		return fmt.Errorf("captured manifest does not satisfy the schema: %w", err)
+	}
+	if out == "" {
+		_, _ = os.Stdout.Write(raw)
+	} else if err := os.WriteFile(out, raw, 0o644); err != nil {
+		return fmt.Errorf("write manifest %s: %w", out, err)
+	}
+	fmt.Fprintf(os.Stderr, "snapshot: context %s, %d CRDs, %d controllers, minor %s\n",
+		m.Context, len(m.CRDs), len(m.Controllers), m.KubernetesMinor)
+	return nil
+}
+
+func runSnapshotDrift(ctx context.Context, common *commonFlags, manifestPath, schemaPath, allowPath string) error {
+	if manifestPath == "" {
+		return exitcode.Refusedf("--manifest is required")
+	}
+	r, err := common.load()
+	if err != nil {
+		return err
+	}
+	manifest, err := snapshot.Load(manifestPath, schemaPath)
+	if err != nil {
+		return err
+	}
+	allow, err := snapshot.LoadAllowlist(allowPath)
+	if err != nil {
+		return err
+	}
+	b, err := bed.Load(ctx, bed.Config{Name: r.name, StateDir: r.state})
+	if err != nil {
+		return err
+	}
+	src := snapshot.LiveSource{Guard: b.Guard.ReadOnly(), ContextName: "kind-" + r.name}
+	drifts, err := snapshot.Check(ctx, manifest, src, allow)
+	if err != nil {
+		return err
+	}
+	for _, d := range drifts {
+		fmt.Fprintln(os.Stderr, d.String())
+	}
+	if unallowed := snapshot.Unallowed(drifts); len(unallowed) > 0 {
+		return fmt.Errorf("drift: bed %s differs from %s in %d place(s) that are not allowlisted", r.name, manifestPath, len(unallowed))
+	}
+	if len(drifts) == 0 {
+		fmt.Printf("drift: bed %s matches %s (%d CRDs)\n", r.name, manifestPath, len(manifest.CRDs))
+	} else {
+		fmt.Printf("drift: bed %s matches %s apart from %d allowlisted difference(s)\n", r.name, manifestPath, len(drifts))
+	}
+	return nil
+}
+
+// resolveKubeconfig finds the kubeconfig a real context lives in: the explicit
+// path, else the first $KUBECONFIG entry, else ~/.kube/config.
+func resolveKubeconfig(explicit string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	if v := os.Getenv("KUBECONFIG"); v != "" {
+		if parts := filepath.SplitList(v); len(parts) > 0 && parts[0] != "" {
+			return parts[0], nil
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve kubeconfig: %w", err)
+	}
+	return filepath.Join(home, ".kube", "config"), nil
+}
+
+// writeTemp writes raw to a temporary file and returns its path. It is used to
+// validate a captured manifest against the schema before it is written anywhere
+// the caller chose.
+func writeTemp(raw []byte) string {
+	f, err := os.CreateTemp("", "careenage-manifest-*.yaml")
+	if err != nil {
+		return ""
+	}
+	_, _ = f.Write(raw)
+	_ = f.Close()
+	return f.Name()
+}
+
 // runTools installs the pinned external binaries careenage runs: gator and the
 // Kyverno CLI (offline policy tests) and Chainsaw (declarative assertions).
 // Each is verified against its SHA-256 pin before it is kept, and cached outside
@@ -567,6 +724,8 @@ Usage:
   careenage policy   grid [--dir DIR]
   careenage policy   verify --config ORG.yaml --name NAME [--test-dir DIR]
   careenage registry lint [--name NAME] | show | calibrate --name NAME
+  careenage snapshot capture --config ORG --context CTX [--kubeconfig KC] [--out FILE]
+  careenage snapshot drift   --config ORG --name NAME --manifest FILE [--allowlist FILE]
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)

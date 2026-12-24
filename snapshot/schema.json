@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/forrestthomas/careenage/snapshot/schema.json",
+  "title": "careenage environment snapshot",
+  "description": "A versioned manifest of a real environment, captured read-only. The drift check compares a bed's served CRDs against it; accepted differences go in an allowlist whose every entry carries a reason.",
+  "type": "object",
+  "required": ["version", "context", "kubernetes_minor", "crds", "controllers", "topology"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "context": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The kubeconfig context this was read from. Must have been on the org config's readOnlyContexts allowlist."
+    },
+    "kubernetes_minor": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "crds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/crd"
+      }
+    },
+    "controllers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/controller"
+      }
+    },
+    "topology": {
+      "$ref": "#/$defs/topology"
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/policy"
+      }
+    }
+  },
+  "$defs": {
+    "crd": {
+      "type": "object",
+      "required": ["name", "versions", "hash"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "controller": {
+      "type": "object",
+      "required": ["name", "crd", "fingerprint"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "crd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "release": {
+          "type": "string"
+        }
+      }
+    },
+    "topology": {
+      "type": "object",
+      "required": ["nodes", "zones"],
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "required": ["kind", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

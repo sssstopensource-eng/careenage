@@ -1,0 +1,20 @@
+# Accepted differences between a bed and the environment snapshot.
+#
+# The drift check reports every difference it finds; an entry here turns one into
+# a KNOWN difference instead of a failure. Every entry MUST carry a reason - the
+# loader refuses an entry without one - because an allowlist entry nobody can
+# justify is how a real drift gets hidden.
+#
+# Match by CRD name (the same name the drift line prints).
+
+version: 1
+
+allow: []
+
+# Example:
+#
+# allow:
+#   - crd: widgets.example.com
+#     reason: >
+#       The bed runs the chart's CRD, which lags staging by one release. Tracked
+#       in INFRA-1234; remove this entry when the bed's chart is bumped.

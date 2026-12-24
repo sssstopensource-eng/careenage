@@ -37,6 +37,21 @@ var defaultVerbs = map[string]bool{
 	"patch": true, "label": true, "annotate": true, "scale": true,
 }
 
+// readOnlyVerbs is the verb allowlist for a guard pointed at a REAL context.
+// It admits reads and nothing else: no apply, no exec, no logs.
+var readOnlyVerbs = map[string]bool{
+	"get": true, "describe": true, "version": true,
+	"api-resources": true, "api-versions": true,
+}
+
+// forbiddenResources are never read even through a read-only guard: the snapshot
+// may not touch Secrets, pod specs or logs, whatever the verb.
+var forbiddenResources = map[string]bool{
+	"secret": true, "secrets": true,
+	"pod": true, "pods": true, "po": true,
+	"poddisruptionbudgets": true, "pdb": true,
+}
+
 // Ownership reports whether a namespace is owned by the current run.
 type Ownership interface {
 	Owns(ctx context.Context, namespace string) (bool, error)
@@ -86,6 +101,9 @@ type Guard struct {
 	context     string
 	verbs       map[string]bool
 	ownership   Ownership
+	// readOnly marks a guard pointed at a real context: it admits reads only
+	// and refuses the sensitive resources the snapshot must never touch.
+	readOnly bool
 }
 
 // New builds a Guard bound to a bed's private kubeconfig and context.
@@ -97,6 +115,22 @@ func New(kubeconfig, context string) *Guard {
 		context:     context,
 		verbs:       defaultVerbs,
 	}
+}
+
+// ReadOnly returns a copy of the guard that admits reads and nothing else: the
+// verb set is reduced to reads, the ownership checker is dropped (so no write
+// can be proven and none is attempted), and reads of Secrets, pod specs and
+// logs are refused outright.
+//
+// It is what the snapshot command uses against a REAL context. The guard is
+// still the single path: the snapshot never invokes kubectl any other way, so
+// the read-only property is a property of the one wrapper, not of a convention.
+func (g *Guard) ReadOnly() *Guard {
+	cp := *g
+	cp.verbs = readOnlyVerbs
+	cp.ownership = nil
+	cp.readOnly = true
+	return &cp
 }
 
 // WithOwnership attaches an ownership checker. Without one, every write verb is
@@ -179,7 +213,33 @@ func (g *Guard) check(args []string) error {
 	if !g.verbs[args[0]] {
 		return exitcode.Refusedf("verb %q is not allowed (allowlist excludes delete)", args[0])
 	}
+	// A read-only guard (a real context) must never read Secrets, pod specs or
+	// logs, whatever the verb: those carry real data, which the repo must not
+	// hold.
+	if g.readOnly {
+		if r := resourceOf(args); forbiddenResources[r] {
+			return exitcode.Refusedf("a read-only context must not be read for %q", r)
+		}
+	}
 	return nil
+}
+
+// resourceOf returns the resource a kubectl invocation names: the first
+// non-flag argument after the verb, with any "resource/name" or "resource.name"
+// suffix and case removed. Callers pass the verb first by contract, so the
+// resource (when present) is the next bare word.
+func resourceOf(args []string) string {
+	for _, a := range args[1:] {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		r := strings.ToLower(a)
+		if i := strings.IndexAny(r, "/."); i >= 0 {
+			r = r[:i]
+		}
+		return r
+	}
+	return ""
 }
 
 // checkForbidden refuses any caller-supplied targeting flag, in either

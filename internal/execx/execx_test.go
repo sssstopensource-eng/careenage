@@ -54,3 +54,51 @@ func TestNoVerbRefused(t *testing.T) {
 		t.Fatalf("expected Refused for no verb, got %v", err)
 	}
 }
+
+// A read-only guard (a real context) admits reads, refuses writes, and refuses
+// the sensitive resources the snapshot must never touch.
+func TestReadOnlyGuard(t *testing.T) {
+	g := New("/tmp/real-kubeconfig", "prod-admin").ReadOnly()
+
+	for _, args := range [][]string{
+		{"get", "crds", "-o", "json"},
+		{"get", "nodes", "-o", "json"},
+		{"get", "validatingadmissionpolicies", "-o", "json"},
+		{"version", "-o", "json"},
+	} {
+		if err := g.check(args); err != nil {
+			t.Errorf("read-only guard should allow %v: %v", args, err)
+		}
+	}
+
+	// Writes are refused even though the default guard allows them.
+	for _, args := range [][]string{
+		{"apply", "-f", "x.yaml"},
+		{"create", "configmap", "x"},
+		{"patch", "deployment", "x"},
+		{"exec", "pod/x", "--", "sh"},
+		{"logs", "pod/x"},
+		{"delete", "pod", "x"},
+	} {
+		err := g.check(args)
+		var ec *exitcode.Error
+		if !errors.As(err, &ec) || ec.Code != exitcode.Refused {
+			t.Errorf("read-only guard should refuse %v, got %v", args, err)
+		}
+	}
+
+	// Sensitive resources are refused even for a read.
+	for _, args := range [][]string{
+		{"get", "secrets", "-A"},
+		{"get", "secret", "db-password"},
+		{"get", "pods", "-A"},
+		{"get", "pods/x", "-o", "json"},
+		{"describe", "secret", "tls"},
+	} {
+		err := g.check(args)
+		var ec *exitcode.Error
+		if !errors.As(err, &ec) || ec.Code != exitcode.Refused {
+			t.Errorf("read-only guard should refuse reading %v, got %v", args, err)
+		}
+	}
+}

@@ -74,6 +74,23 @@ func (s LiveSource) CRDHash(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read crd %s: %w", name, err)
 	}
+	hash, err := CRDSchemaHash(raw)
+	if err != nil {
+		return "", fmt.Errorf("crd %s: %w", name, err)
+	}
+	return hash, nil
+}
+
+// CRDSchemaHash hashes a served CRD's schemas in a stable order: versions sorted
+// by name, each version's schema in canonical JSON (json.Marshal sorts map keys),
+// sha256 over the lot.
+//
+// It is the ONE definition of a CRD fingerprint. The registry's `crds:` blocks
+// (a bed's served CRDs) and a snapshot's `crds:` entries (a real environment's
+// CRDs) are hashes of exactly this shape, so a fingerprint taken from one is
+// directly comparable to a fingerprint taken from the other - which is what
+// controller fingerprinting and the drift check both rely on.
+func CRDSchemaHash(raw []byte) (string, error) {
 	var crd struct {
 		Spec struct {
 			Versions []struct {
@@ -83,10 +100,10 @@ func (s LiveSource) CRDHash(ctx context.Context, name string) (string, error) {
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(raw, &crd); err != nil {
-		return "", fmt.Errorf("parse crd %s: %w", name, err)
+		return "", fmt.Errorf("parse crd: %w", err)
 	}
 	if len(crd.Spec.Versions) == 0 {
-		return "", fmt.Errorf("crd %s serves no version", name)
+		return "", fmt.Errorf("crd serves no version")
 	}
 	sort.Slice(crd.Spec.Versions, func(i, j int) bool { return crd.Spec.Versions[i].Name < crd.Spec.Versions[j].Name })
 	parts := make([]any, 0, len(crd.Spec.Versions))
@@ -96,10 +113,62 @@ func (s LiveSource) CRDHash(ctx context.Context, name string) (string, error) {
 	// json.Marshal sorts map keys, so the same schema always hashes the same.
 	canonical, err := json.Marshal(parts)
 	if err != nil {
-		return "", fmt.Errorf("canonicalise crd %s: %w", name, err)
+		return "", fmt.Errorf("canonicalise crd: %w", err)
 	}
 	sum := sha256.Sum256(canonical)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// CRDInfo is one served CRD reduced to what a snapshot and a drift check need:
+// its name, the versions it serves, and the schema hash.
+type CRDInfo struct {
+	Name     string   `yaml:"name" json:"name"`
+	Versions []string `yaml:"versions" json:"versions"`
+	Hash     string   `yaml:"hash" json:"hash"`
+}
+
+// CRDInfosFromList decodes a `kubectl get crds -o json` List and reduces every
+// CRD to its name, served versions and schema hash, sorted by name. A CRD whose
+// schema cannot be hashed is an error, not a skip: a snapshot that silently
+// omits a CRD would report drift that is not there, or miss drift that is.
+func CRDInfosFromList(raw []byte) ([]CRDInfo, error) {
+	var list struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("parse crd list: %w", err)
+	}
+	out := make([]CRDInfo, 0, len(list.Items))
+	for _, item := range list.Items {
+		var meta struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Versions []struct {
+					Name string `json:"name"`
+				} `json:"versions"`
+			} `json:"spec"`
+		}
+		if err := json.Unmarshal(item, &meta); err != nil {
+			return nil, fmt.Errorf("parse crd entry: %w", err)
+		}
+		if meta.Metadata.Name == "" {
+			return nil, fmt.Errorf("crd entry has no name")
+		}
+		hash, err := CRDSchemaHash(item)
+		if err != nil {
+			return nil, fmt.Errorf("crd %s: %w", meta.Metadata.Name, err)
+		}
+		versions := make([]string, 0, len(meta.Spec.Versions))
+		for _, v := range meta.Spec.Versions {
+			versions = append(versions, v.Name)
+		}
+		sort.Strings(versions)
+		out = append(out, CRDInfo{Name: meta.Metadata.Name, Versions: versions, Hash: hash})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 // ImageDigest resolves an image reference to a digest through the container

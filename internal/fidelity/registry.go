@@ -127,7 +127,7 @@ func Load(registryPath, schemaPath string) (*Registry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read registry schema %s: %w", schemaPath, err)
 	}
-	if err := validateAgainstSchema(raw, schemaRaw); err != nil {
+	if err := ValidateAgainstSchema(raw, schemaRaw); err != nil {
 		return nil, fmt.Errorf("registry %s: %w", registryPath, err)
 	}
 	var reg Registry
@@ -139,8 +139,12 @@ func Load(registryPath, schemaPath string) (*Registry, error) {
 	return &reg, nil
 }
 
-// validateAgainstSchema validates the YAML document against the JSON Schema.
-func validateAgainstSchema(doc, schemaRaw []byte) error {
+// ValidateAgainstSchema validates the YAML document against the JSON Schema.
+//
+// It is exported because the fidelity registry and the environment snapshot both
+// keep a schema-validated YAML artifact, and "a manifest with a schema and a lint
+// that fails CI" should be one mechanism, not two.
+func ValidateAgainstSchema(doc, schemaRaw []byte) error {
 	compiler := jsonschema.NewCompiler()
 	schemaDoc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaRaw))
 	if err != nil {
