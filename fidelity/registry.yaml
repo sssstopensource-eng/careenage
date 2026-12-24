@@ -482,3 +482,79 @@ checks:
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
             kyverno: v1.20.0
+    - id: replay-compares-by-uid-not-resourceversion
+      claim: A replay compares state by UID, generation and content hash, so a recreation is caught and resourceVersion churn is not mistaken for a change.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A values-only change (a ConfigMap's data and a Deployment's env change, every object keeps its name and UID) replays green.
+        how: milestone5.sh replays a greeting change with the helm replay and requires exit 0.
+      negative:
+        what: A change that renames the workload removes the old objects, so the replay is red (exit 1).
+        how: milestone5.sh replays the rename and requires exit 1; internal/replay's test requires a recreated object to fail the run while an unchanged one does not.
+      evidence: test/integration/milestone5.sh, internal/replay/replay_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: replay-run-invalid-when-it-sees-nothing
+      claim: A replay that saw nothing is RUN INVALID (exit 2), never a pass - an empty baseline and a state that never settles both produce it.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A run whose baseline has objects and whose probes sampled them returns a verdict.
+        how: internal/replay's test runs a stable state and requires samples > 0 and the state to settle.
+      negative:
+        what: A baseline that saw no objects, and a state that never settles, are both RUN INVALID (exit 2).
+        how: internal/replay's tests require Baseline(2) for an empty baseline and for a never-settling state.
+      evidence: internal/replay/replay_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: replay-probes-through-the-apply
+      claim: Probes sample the state continuously through the apply, so a recreation mid-change is caught even when the final state looks unchanged.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The run records samples taken through the apply.
+        how: internal/replay's test requires Samples > 0 for a run that observed the state.
+      negative:
+        what: A recreation observed between two samples fails the run even if the object looks normal at the end.
+        how: internal/replay folds Broken() diffs from consecutive probe samples into the result; its test requires a recreated object to fail the run.
+      evidence: internal/replay/replay_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: terraform-ref-read-with-a-real-parser-and-refused-when-unsafe
+      claim: A Terraform ref is read with a real HCL parser (never a regex), and a ref that could reach a real cloud is refused (exit 4) before anything runs.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A local backend and a cloud provider pointed at a local endpoint are allowed.
+        how: internal/infra's refusal matrix allows a local backend and a provider with an endpoint override.
+      negative:
+        what: A remote backend, or a cloud provider with no endpoint override, is refused with exit 4.
+        how: milestone5.sh refuses an unsafe ref; internal/infra's tests cover the refusal matrix.
+      evidence: test/integration/milestone5.sh, internal/infra/infra_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8bbe6eb1466fe47a57c90729cfec585e743ce5ae016e5cdcf82e22c39141d647
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0

@@ -19,7 +19,7 @@ inspected and repaired before it goes back in.
 
 ## Status
 
-Milestones 1, 2, 3 and 4 are complete and proven green:
+Milestones 1, 2, 3, 4 and 5 are complete and proven green:
 
 1. **Guarded bed.** A declarative bed comes up (kind + floci with IAM enforcement
    on), the guards hold, and the tool refuses when pointed at a different cluster.
@@ -36,6 +36,11 @@ Milestones 1, 2, 3 and 4 are complete and proven green:
    allowlist and a read-only guard), and a `drift` check compares a bed's served
    CRDs against that manifest and fails the run on any difference not covered by
    an allowlist entry that carries a reason.
+5. **Replay.** A plugin applies an infra repo's ref A and then ref B over the same
+   state, with probes through the apply and a bounded settle, and reports whether
+   anything broke or was recreated — compared by UID, generation and content hash,
+   never `resourceVersion`. Terraform refs are read with a real HCL parser and
+   refused when they could reach a real cloud.
 
 Not ready for adoption yet.
 
@@ -58,6 +63,8 @@ internal/addons           the ACK, kro and Gatekeeper installers
 internal/policy           the rule set, its engine translations and the value grid
 internal/fidelity         the fidelity registry: schema, lint and calibration
 internal/snapshot         environment snapshot (read-only capture) + the drift check
+internal/infra            read the infra repo (HCL) + refuse cloud-reaching Terraform
+internal/replay           the replay framework: state, probes, comparison, plugins
 internal/tools            the pinned testers (gator, Kyverno CLI, Chainsaw)
 internal/bed              bed lifecycle
 configs/example-org.yaml  the example org config the test suite runs against
@@ -68,6 +75,7 @@ fidelity/registry.yaml    what the replica claims, and what each claim is worth
 snapshot/schema.json      the snapshot manifest's contract
 snapshot/example-manifest.yaml  an example committed snapshot
 snapshot/drift-allowlist.yaml   accepted drift, each entry with a reason
+test/replay/fixture       the reference replay's chart and its replay/helm.yaml
 test/chainsaw             declarative assertions run against a live bed
 test/integration          the milestone proofs
 ```
@@ -171,6 +179,25 @@ it serves, the same hash the fidelity registry records.
   --manifest snapshot/manifest.yaml
 ```
 
+## Replay
+
+`replay run` applies an infra repo's ref A and then ref B **over the same state**
+and reports whether anything broke or was recreated. The comparison is by UID,
+generation and content hash — a UID changes only when an object is deleted and
+recreated, which is exactly what must not happen; `resourceVersion` is never
+compared, because it changes on every write. Probes sample the state through the
+apply and consecutive samples are compared too, then a bounded settle window; a
+run that saw nothing is `RUN INVALID` (exit 2), and a break or recreation is exit
+1. A replay is a plugin with fixed hooks, so a new replay is a plugin, not a new
+tool. Terraform refs are read with a real HCL parser and refused (exit 4) when
+they could reach a real cloud.
+
+```sh
+./careenage replay list
+./careenage replay run --config configs/example-org.yaml --name bed5 \
+  --infra /path/to/infra --from <ref> --to <ref> --replay helm
+```
+
 ## Try it
 
 Requires Docker, Go 1.24+, `kind` and `kubectl` on PATH.
@@ -212,5 +239,5 @@ Only 0 and 1 count as proof that a check ran.
 
 - `docs/DESIGN.md` — why each principle exists.
 - `docs/KNOWN-LIMITS.md` — what the replica does not reproduce, from day one.
-- `test/integration/milestone{1,2,3,4}.sh` — the proofs, each with its negative
+- `test/integration/milestone{1,2,3,4,5}.sh` — the proofs, each with its negative
   controls.

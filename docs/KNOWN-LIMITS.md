@@ -101,9 +101,24 @@ ones that affect a check.
   identity - but mapping a fingerprint to an upstream release is a separate,
   manual step. The manifest's `release` field is empty until someone supplies it.
 
+## Replay
+
+- **The shipped reference replay uses a local chart.** A Helm replay manages one
+  release from a chart whose source, version and values come from the infra repo
+  at each ref; the proof drives it with a small self-contained chart so the result
+  is deterministic. An upstream chart (cert-manager, Gatekeeper) is the same code
+  path - only the chart reference in `replay/helm.yaml` differs.
+- **Terraform is extracted and gated, not applied end to end here.** The ref's HCL
+  is parsed and an unsafe ref is refused; running `terraform init`/`apply` needs
+  the Terraform binary, which the proof does not install.
+- **The observer watches workloads and their configuration, not pods or
+  ReplicaSets.** A rollout replaces those on purpose, so watching them would drown
+  the comparison in churn. The consequence is that a replay compares the declared
+  state; a broken rollout surfaces through the helm release failing (`--wait`),
+  not through the pod-level comparison.
+
 ## Not yet built
 
 - **KWOK nodes** (milestone 6) are refused at load time rather than silently
   ignored.
-- **Whole-platform replay** (milestone 5) and the **CI adapters** (milestone 7)
-  are not built yet.
+- **The CI adapters** (milestone 7) are not built yet.

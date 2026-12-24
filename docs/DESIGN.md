@@ -248,6 +248,37 @@ fidelity registry records for a CRD, from the same function, so a fingerprint
 taken from a real environment and one taken from a bed are directly comparable -
 which is what makes the drift check and the registry agree.
 
+## Replay: apply ref A, then ref B, over the same state
+
+**A replay is a plugin with fixed hooks.** Every replay implements the same
+baseline (apply the from-ref), apply (bring the platform to the to-ref over the
+same state) and assertions. The runner, the probes and the comparison live in the
+core, so shipping a new replay means writing a plugin, not copying a tool.
+
+**Compare by UID, generation and content hash - never `resourceVersion`.** A
+resourceVersion changes on every write, so comparing it would make every replay
+look like a change; a UID changes only when an object is deleted and recreated,
+which is exactly what a replay must catch. The content hash strips the fields that
+churn without the object changing - server-assigned metadata, status, the
+deployment-revision annotation - so a real change is visible and churn is not.
+
+**"Broke or recreated" is the failure; "changed" and "added" are not.** An upgrade
+is supposed to change a generation and to add objects (a new ReplicaSet, a new
+ConfigMap key). What must not happen is an object being recreated (its UID
+changes) or removed. Those two fail the replay; the rest is reported.
+
+**Probes run through the apply, then a bounded settle.** A recreation that happens
+mid-apply and is undone by the time the state settles is still a break, so the
+state is sampled continuously and consecutive samples are compared too. Every wait
+is bounded, and a state that never settles is `RUN INVALID` rather than a pass; so
+is a run whose baseline or probes saw nothing.
+
+**Terraform is read with a real parser, and refused when it could reach a real
+cloud.** A ref's HCL is parsed (never a regex) for its backend, providers and
+modules, and a ref with a remote backend or a cloud provider that is not pointed
+at a local endpoint is refused (exit 4) before anything runs: careenage must not
+be the thing that runs a real apply.
+
 ## Failures report the system's own account
 
 A rollout that times out says nothing on its own: the reason is in the cluster's

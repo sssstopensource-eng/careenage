@@ -1,7 +1,7 @@
 # HANDOFF — careenage
 
 Entry point for a new session. Read this first, then `goal.md` (the authoritative
-spec), then start milestone 5.
+spec), then start milestone 6.
 
 ## What this is
 
@@ -20,40 +20,63 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1, 2, 3 and 4 are complete and proven green** (see `## Proofs`), and
-all of it is merged: `main` on both remotes is at `cefcc9b` and carries milestones
-1–4, including the stale-kubeconfig fix and the content-addressed image digest
-that makes the registry calibration stable across builds.
+Milestones **1, 2, 3, 4 and 5 are complete and proven green** (see `## Proofs`).
 
-Next work goes on a new branch off `main` and lands via PR.
+- `main` (both remotes) carries **milestones 1–4** (head `dfbabce`).
+- **Milestone 5 is on branch `milestone-5-replay`**, pushed to both remotes and
+  NOT yet merged, so `main` does not yet include it. Open a PR/MR to land it:
+  - https://github.com/sssstopensource-eng/careenage/pull/new/milestone-5-replay
+  - https://gitlab.com/sssst.open.source/careenage/-/merge_requests/new?merge_request%5Bsource_branch%5D=milestone-5-replay
 
-## Next: milestone 5 (from goal.md)
+Next work goes on a new branch off `milestone-5-replay` (or off `main` once it is
+merged) and lands via PR.
 
-> **Replay framework.** Helm and Terraform replay from ref A to ref B over the
-> same state, with continuous probes, UID and generation comparison and `RUN
-> INVALID`. It ships with one reference replay, such as cert-manager or
-> Gatekeeper, plus its negative control.
+## Next: milestone 6 (from goal.md)
+
+> **KWOK topology.** Mixed kind and KWOK beds reproduce a declared node topology.
+> A scheduling or rollout check depends on that topology and passes only with it.
 
 What that means in this tree:
 
-- Replay plugins with fixed hooks: baseline at from-ref, apply to-ref, probes,
-  state assertions, optional rollback, and a negative control. Shipping a new
-  replay should mean writing a plugin, not copying a tool.
-- Terraform ref extraction with a real HCL parser (`hashicorp/hcl`), **no regex**,
-  and a refusal for any Terraform that could reach a real cloud (a real provider
-  or a remote backend).
-- Continuous probes through the apply, then a bounded settle window; compare by
-  UID, generation and content hash, **never** `resourceVersion`.
-- `RUN INVALID` for a run that saw nothing (zero samples, both sides failing).
-- Replays record why they are faithful, where they diverge, and their evidence;
-  store evidence bundles as CI artifacts, not in git.
+- A bed spec may declare `kwok` nodes (they are refused at load time today, in
+  `internal/bedspec`, rather than silently ignored). KWOK simulates nodes cheaply,
+  so a bed can declare a production-sized topology without the Docker memory a
+  real node would cost.
+- `internal/substrate` (kind) gains KWOK node materialisation: KWOK nodes are
+  simulated `Node` objects, not containers, so the topology is declared in the
+  bed spec and applied.
+- A scheduling or rollout check that DEPENDS on the topology (a rollout that needs
+  the node count or a zone spread) must pass only WITH the topology, and fail
+  without it - that negative control is the milestone.
 
 Reuse what exists rather than inventing a second mechanism:
 
-- `internal/execx.Guard` is the one path for every external call (terraform and
-  chainsaw included); `internal/fidelity` is where a replay records its claims;
-  `internal/snapshot` is the precedent for "a manifest with a schema and a check
-  that fails CI".
+- `internal/replay` already compares observed state by UID/generation/hash and
+  already runs probes with a bounded settle, so a topology check is a plugin, not
+  a new harness.
+- `internal/substrate` is the seam every guard is written against; KWOK is a
+  second way to make nodes, not a second substrate.
+
+## What milestone 5 added
+
+- `internal/infra` — reads the infra repo: `ExtractDir` parses every `*.tf` with
+  `hashicorp/hcl` (never a regex) for `required_version`, the backend, provider
+  version constraints and module sources; `Materialize` reads a ref out of a git
+  repo with `git archive` (never touching the working tree); `RefuseRealCloud`
+  refuses Terraform that could reach a real cloud (a non-local backend, or a cloud
+  provider with no endpoint override).
+- `internal/replay` — the framework: `Object`/`State`/`Compare` (by UID,
+  generation, content hash), `ObjectHash` (strips volatile fields),
+  `KubectlObserver`, `Probe`s through the apply, `Run` (baseline → apply → settle
+  → assertions, with `RUN INVALID`), and the `Plugin` interface + registry.
+- The replay plugins: `helm` (the reference replay; chart source/version/values
+  come from the infra refs; optional Chainsaw assertions) and `terraform` (gated
+  by `RefuseRealCloud`, applied through the guarded path).
+- `cmd/careenage` — `replay list` and `replay run`.
+- `test/replay/{fixture,tf-unsafe}` — the reference chart + its `replay/helm.yaml`,
+  and an unsafe Terraform ref.
+- `test/integration/milestone5.sh` — the proof.
+- Four new registry claims (23 → 27).
 
 ## What milestone 4 added
 
@@ -106,6 +129,8 @@ internal/addons           ACK + kro + Gatekeeper installers
 internal/policy           rule set, engine translations, value grid, backstop, verify
 internal/fidelity         fidelity registry: schema, lint, calibration, CRD hashing
 internal/snapshot         environment snapshot (read-only capture) + the drift check
+internal/infra            read the infra repo (HCL) + refuse cloud-reaching Terraform
+internal/replay           replay framework: state, probes, comparison, plugins
 internal/tools            pinned testers (gator, Kyverno CLI, Chainsaw)
 internal/bed              bed lifecycle (incl. the policy layer install)
 configs/example-org.yaml  example org config (fictional "acme")
@@ -117,6 +142,7 @@ snapshot/schema.json      the snapshot manifest's contract
 snapshot/example-manifest.yaml  an example committed snapshot
 snapshot/drift-allowlist.yaml   accepted drift, each entry with a reason
 test/chainsaw/policy      declarative assertions run against a live bed
+test/replay               the reference replay's chart, config and tf fixture
 test/integration/*.sh     milestone proofs
 docs/DESIGN.md            why each principle exists
 docs/KNOWN-LIMITS.md      what the replica does not reproduce
@@ -135,6 +161,7 @@ bash test/integration/milestone1.sh                 # ~4 min
 bash test/integration/milestone2.sh                 # ~10 min
 bash test/integration/milestone3.sh                 # ~12 min
 bash test/integration/milestone4.sh                 # ~6 min
+bash test/integration/milestone5.sh                 # ~10 min
 ```
 
 Each prints `MILESTONE n PROOF: GREEN` and exits 0, and each ends by destroying
@@ -162,6 +189,12 @@ they are not.
 # context; it is gated by readOnlyContexts (empty = no real access at all).
 ./careenage snapshot capture --config configs/example-org.yaml --context acme-staging-admin --out snapshot/manifest.yaml
 ./careenage snapshot drift   --config configs/example-org.yaml --name bed4 --manifest snapshot/manifest.yaml
+
+# The replay framework. It applies an infra repo's ref A then ref B over the same
+# state and reports whether anything broke or was recreated.
+./careenage replay list
+./careenage replay run --config configs/example-org.yaml --name bed5 \
+  --infra /path/to/infra --from REF_A --to REF_B --replay helm
 ```
 
 State (run identity, kubeconfigs, rendered objects) lives outside the repo,
@@ -170,9 +203,10 @@ default `~/.careenage`, override with `CAREENAGE_HOME`. Pinned testers live in
 
 ## Proofs
 
-All four are shell scripts; each needs Docker running and `kind`, `kubectl`,
+All five are shell scripts; each needs Docker running and `kind`, `kubectl`,
 `helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestone 4 also uses
-`jq` and `ruby`). They create real clusters and are slow.
+`jq` and `ruby`; milestone 5 also uses `git`). They create real clusters and are
+slow.
 
 ```sh
 test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace write,
@@ -188,13 +222,17 @@ test/integration/milestone4.sh   # a read-only capture from a stand-in context a
                                  # schema and a phantom CRD -> red; an allowlisted
                                  # difference -> green; a non-allowlisted context -> 4;
                                  # a reasonless allowlist entry -> refused
+test/integration/milestone5.sh   # a Helm replay from-ref -> to-ref over the same
+                                 # state; a values-only change -> green; a rename
+                                 # (which removes the old objects) -> red (exit 1);
+                                 # an unsafe Terraform ref -> refused (exit 4)
 ```
 
 ## Environment prerequisites
 
 - **Docker Desktop running** (kind needs it). Its VM has a memory cap, and that
   cap is what limits concurrent beds: one bed is comfortable, two is not always.
-- Tools: `go` (1.24+), `kind`, `kubectl`, `helm`, `aws`, `jq`, `ruby`,
+- Tools: `go` (1.24+), `kind`, `kubectl`, `helm`, `aws`, `git`, `jq`, `ruby`,
   `gitleaks`, `glab`.
 - **gitleaks is required by the pre-push hook** — install it (`brew install
   gitleaks`) or pushes are refused.
@@ -221,7 +259,7 @@ thing to check.
 `Hi sssstopensource-eng!`). If a GitHub push fails with "denied to
 forrestbthomas", the alias or key has been lost and must be re-checked.
 
-## Pitfalls learned the hard way (read before milestone 5)
+## Pitfalls learned the hard way (read before milestone 6)
 
 Milestones 1-2:
 
@@ -338,6 +376,33 @@ Milestone 4:
   digest to agree while the IDs differ) plus `TestBackstopImageIsDeterministic`
   (builds twice, requires the same ID, and asserts the binary carries no VCS
   stamp) pin the behaviour.
+
+Milestone 5:
+
+- **Compare by UID, never `resourceVersion`.** A resourceVersion changes on every
+  write, so comparing it makes every replay look like a change; a UID changes only
+  on delete-and-recreate, which is exactly what must be caught. The content hash
+  must strip the fields that churn without the object changing (server metadata,
+  status, the deployment-revision annotation), or a no-op replay reports a diff.
+- **"Changed" and "added" are not failures; "recreated" and "removed" are.** An
+  upgrade changes generations and adds a ReplicaSet on purpose. Fail only on a UID
+  change or a removal.
+- **Probes must run THROUGH the apply, not just before and after.** A recreation
+  that is undone before the state settles is still a break; sample continuously and
+  compare consecutive samples too.
+- **A run that saw nothing is RUN INVALID (exit 2).** Zero samples, an empty
+  baseline, or a state that never settles are all "no verdict", never a pass.
+- **The raw-exec lint covers test files too.** A test that shells out to git must
+  go through `internal/execx`, or `go test ./...` fails the build.
+- **The machine's global pre-commit hook applies to throwaway git repos.** A repo
+  a test or proof creates defaults to `main`, and every commit is refused; create
+  it with `git init -b trunk` (or set `ALLOW_MAIN_COMMIT=1`).
+- **`terraform` is not installed by the proofs.** The Terraform replay's REFUSAL
+  (via `internal/infra`) is always exercised; running `terraform init`/`apply`
+  needs the binary, so the applier is structural until then.
+- **The reference replay uses a local chart** so the proof is deterministic. An
+  upstream chart (cert-manager, Gatekeeper) is the same code path - only the chart
+  reference in `replay/helm.yaml` differs.
 
 Known warts (small, not yet fixed):
 
