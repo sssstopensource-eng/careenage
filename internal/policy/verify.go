@@ -183,14 +183,31 @@ func verifyChainsaw(ctx context.Context, cfg VerifyConfig) error {
 
 	tests, failed := chainsawCounts(summary)
 	if tests == 0 {
-		// Nothing ran, so nothing was asserted. That is never a pass.
-		return exitcode.Invalidf("chainsaw ran no test in %s:\n%s", cfg.TestDir, tail(summary, 2000))
+		// Nothing ran, so nothing was asserted. That is never a pass - but WHY
+		// nothing ran matters, and the exit error is the only evidence when the
+		// runner DIED (killed, out of memory, unable to reach the cluster) as
+		// opposed to exiting cleanly on a bad --test-dir. Leaving it out is how a
+		// silently killed process reads as a mystery: the verdict says "ran no
+		// test" and the reason is nowhere in the output.
+		return exitcode.Invalidf("chainsaw ran no test in %s (%s):\n%s",
+			cfg.TestDir, chainsawWhy(runErr), tail(summary, 2000))
 	}
 	if failed > 0 || runErr != nil {
-		return fmt.Errorf("policy verify: %d of %d chainsaw tests failed:\n%s", failed, tests, tail(summary, 4000))
+		return fmt.Errorf("policy verify: %d of %d chainsaw tests failed (%s):\n%s",
+			failed, tests, chainsawWhy(runErr), tail(summary, 4000))
 	}
 	fmt.Printf("chainsaw: %d/%d tests passed in %s\n", tests-failed, tests, cfg.TestDir)
 	return nil
+}
+
+// chainsawWhy says why the runner stopped, for a message that would otherwise
+// blame the tests: a non-nil error means chainsaw failed (or was killed), and nil
+// means it exited on its own.
+func chainsawWhy(runErr error) string {
+	if runErr == nil {
+		return "chainsaw exited on its own"
+	}
+	return fmt.Sprintf("chainsaw failed: %v", runErr)
 }
 
 var (
