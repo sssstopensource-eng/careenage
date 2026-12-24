@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -347,8 +348,21 @@ func BuildBackstopImage(ctx context.Context, sourceDir, tag string) (string, err
 	if _, err := execx.CommandDir(ctx, sourceDir, env, "go", "build", "-trimpath", "-o", binary, "./cmd/careenage-webhook"); err != nil {
 		return "", fmt.Errorf("build careenage-webhook: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(ctxDir, "Dockerfile"), []byte(backstopDockerfile), 0o644); err != nil {
+	dockerfile := filepath.Join(ctxDir, "Dockerfile")
+	if err := os.WriteFile(dockerfile, []byte(backstopDockerfile), 0o644); err != nil {
 		return "", fmt.Errorf("write Dockerfile: %w", err)
+	}
+	// Pin the mtimes of everything the image COPYs. A Docker layer is a tar, and
+	// a tar records each entry's mtime, so a freshly built binary would give the
+	// layer - and therefore the image ID - a new digest on every build even when
+	// the bytes are identical. The image ID is the branch's calibration pin, so
+	// without this a policy bed can never satisfy a calibration recorded from an
+	// identical earlier build: `registry lint` would report drift on every check
+	// for a change that is not one.
+	for _, f := range []string{binary, dockerfile} {
+		if err := os.Chtimes(f, fixedBuildTime, fixedBuildTime); err != nil {
+			return "", fmt.Errorf("pin %s mtime: %w", f, err)
+		}
 	}
 	if _, err := execx.Command(ctx, "docker", "build", "-t", tag, ctxDir); err != nil {
 		return "", fmt.Errorf("build backstop image: %w", err)
@@ -359,3 +373,8 @@ func BuildBackstopImage(ctx context.Context, sourceDir, tag string) (string, err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+// fixedBuildTime is the mtime pinned onto the backstop image's build context, so
+// the image ID is a function of the source and nothing else. It is an arbitrary
+// constant, not a meaningful date.
+var fixedBuildTime = time.Unix(0, 0).UTC()
