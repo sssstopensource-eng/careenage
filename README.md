@@ -198,6 +198,29 @@ they could reach a real cloud.
   --infra /path/to/infra --from <ref> --to <ref> --replay helm
 ```
 
+## In CI
+
+The exit codes are the contract, and there are exactly two adapters over one
+shared body. `action.yml` (a reusable GitHub Action) and
+`templates/careenage.yml` (a GitLab CI component) declare the same inputs and
+both invoke `ci/adapter.sh`, which runs the CLI and enforces the contract in
+exactly one place:
+
+| code | meaning                        | CI does |
+| ---- | ------------------------------ | ------- |
+| 0    | pass                           | green   |
+| 1    | the change fails               | red     |
+| 2    | baseline failed / `RUN INVALID` | red — never a pass |
+| 3    | transient (a download failed)  | the only code CI retries; once |
+| 4    | refused (wrong target or input) | red, never retried |
+
+```sh
+careenage ci conform        # the adapters still delegate to the one body
+```
+
+`docs/CI.md` has the usage for both platforms; docker-in-docker is a first-class
+runner mode.
+
 ## Try it
 
 Requires Docker, Go 1.24+, `kind` and `kubectl` on PATH.
@@ -243,7 +266,9 @@ Only 0 and 1 count as proof that a check ran.
 
 ## Design and limits
 
+- `docs/GETTING-STARTED.md` — from a fresh clone to a running bed.
 - `docs/DESIGN.md` — why each principle exists.
+- `docs/CI.md` — how to use the GitHub Action and the GitLab CI component.
 - `docs/KNOWN-LIMITS.md` — what the replica does not reproduce, from day one.
-- `test/integration/milestone{1,2,3,4,5,6}.sh` — the proofs, each with its
+- `test/integration/milestone{1,2,3,4,5,6,7}.sh` — the proofs, each with its
   negative controls.

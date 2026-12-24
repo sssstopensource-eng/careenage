@@ -1,7 +1,7 @@
 # HANDOFF — careenage
 
 Entry point for a new session. Read this first, then `goal.md` (the authoritative
-spec), then start milestone 7.
+spec). v1 is milestones 1-7, and all of them are done; see `## v1 is complete`.
 
 ## What this is
 
@@ -20,35 +20,57 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1, 2, 3, 4, 5 and 6 are complete and proven green** (see `## Proofs`),
-and all of it is merged: `main` on both remotes carries milestones 1–5, and
-milestone 6 lands on top.
+Milestones **1, 2, 3, 4, 5, 6 and 7 are complete and proven green** (see
+`## Proofs`), so **v1 is complete**. `main` on both remotes carries milestones
+1-6; milestone 7 lands on top.
 
 Next work goes on a new branch off `main` and lands via PR.
 
-## Next: milestone 7 (from goal.md)
+## v1 is complete; what comes next
 
-> **CI adapters and docs.** Provide a GitHub Action and a GitLab CI component,
-> both passing the shared adapter conformance test, a getting-started guide that
-> works from a fresh clone in under 15 minutes, a design doc covering why each
-> principle exists, and a known-limits page.
+`goal.md`'s milestones 1-7 are all done. The work after v1 is the plugins the
+goal names as post-v1, and it should reuse what exists rather than adding a
+second mechanism:
 
-What that means in this tree:
+- **Crossplane and Istio replays** - `internal/replay` already runs a platform
+  change from ref A to ref B over the same state with probes and a bounded
+  settle, so a new replay is a plugin (baseline / apply / assertions), not a new
+  harness.
+- **Further add-ons and engines** - `internal/addons` installs through the one
+  guarded helm path and `internal/policy` compiles one rule set per engine, so a
+  new add-on or engine follows an existing seam.
+- **Nothing in v1 is left half-built.** If a post-v1 change needs code copied
+  from another bed or replay, move that code into the core (goal.md's
+  architecture rule).
 
-- A reusable **GitHub Action** and a **GitLab CI component**, both thin wrappers
-  over the same CLI and its exit codes, with **no logic of their own** (goal.md,
-  decision 7).
-- **One shared conformance test** that runs each adapter against a fixture bed,
-  so the two cannot drift apart. The CLI's exit codes are the contract
-  (`internal/exitcode`); the adapters must translate them without inventing
-  their own.
-- A **getting-started guide** that works from a fresh clone in under 15 minutes
-  (the example org config + `configs/example-bed.yaml` is the intended path), a
-  **design doc** covering why each principle exists (`docs/DESIGN.md` already
-  does much of this), and a **known-limits page** (`docs/KNOWN-LIMITS.md`
-  exists).
-- Running in **docker-in-docker on CI runners is a first-class mode** (goal.md),
-  so an adapter must be able to bring up a bed on a runner, not just locally.
+The non-goals are still non-goals: careenage does not replace staging, does not
+emulate AWS itself, and is not an interactive developer playground.
+
+## What milestone 7 added
+
+- `ci/adapter.sh` - the ONE body both CI adapters invoke. It runs the CLI with
+  the arguments it is given and passes the exit code through; the one rule it
+  owns is the contract's own: Transient (3) is the only code CI may retry, so it
+  is retried exactly once and every other code is final. It splices the common
+  flags BEFORE a literal `--` (kubectl separates the CLI's flags from its own
+  arguments with `--`), and writes its code to GitHub's `$GITHUB_OUTPUT` and/or
+  GitLab's dotenv report.
+- `action.yml` (repo root) - a reusable GitHub Action: one composite step, and
+  nothing else.
+- `templates/careenage.yml` - a GitLab CI component: one `script` entry, no
+  `before_script`/`after_script`.
+- `internal/ci` + `careenage ci conform` - the conformance check: both adapters
+  must declare the same inputs and delegate to the one body, with no logic of
+  their own (no extra step, no `&&`/`||`/`;`, no `before_script`).
+- `test/integration/milestone7.sh` - the proof: the conformance check with its
+  negative controls, the exit-code contract driven through a stub, the shared
+  body run against a live fixture bed through both platforms' output paths, and
+  the getting-started path timed.
+- `.github/workflows/ci.yml` - careenage's own CI (on GitHub), thin: it runs the
+  same CLI and uses this repo's Action for the bed-dependent steps.
+- `docs/GETTING-STARTED.md` and `docs/CI.md` - the fresh-clone guide (under 15
+  minutes, and the proof times it) and the adapter usage.
+- Two new registry claims (30 -> 32).
 
 ## What milestone 6 added
 
@@ -143,6 +165,7 @@ bed's local state. Pinned by `internal/bed/load_test.go`.
 cmd/careenage             CLI + exit-code contract
 cmd/careenage-webhook     the fail-closed admission webhook a bed runs in-cluster
 internal/exitcode         the one exit-code contract (0/1/2/3/4)
+internal/ci               the CI adapter contract + the conformance check
 internal/config           org config (all org-specific values)
 internal/bedspec          declarative bed spec (topology only)
 internal/scrub            env scrubbing for every child process
@@ -171,6 +194,12 @@ test/chainsaw/policy      declarative assertions run against a live bed
 test/replay               the reference replay's chart, config and tf fixture
 test/replay/topology      the topology rollout's declaration (milestone 6)
 test/integration/*.sh     milestone proofs
+ci/adapter.sh             the ONE body both CI adapters invoke
+action.yml                the reusable GitHub Action (a thin wrapper)
+templates/careenage.yml   the GitLab CI component (a thin wrapper)
+.github/workflows/ci.yml  careenage's own CI (on GitHub)
+docs/GETTING-STARTED.md   from a fresh clone to a running bed
+docs/CI.md                how to use the two adapters
 docs/DESIGN.md            why each principle exists
 docs/KNOWN-LIMITS.md      what the replica does not reproduce
 ```
@@ -183,6 +212,8 @@ pass has evidence behind it. From a clean checkout of the branch:
 ```sh
 go build ./... && go vet ./... && go test ./...     # fast; no cluster needed
 go build -o careenage ./cmd/careenage
+./careenage ci conform                              # the adapters delegate to one body
+./careenage registry lint                           # the registry satisfies its schema and lint
 
 bash test/integration/milestone1.sh                 # ~4 min
 bash test/integration/milestone2.sh                 # ~10 min
@@ -190,6 +221,7 @@ bash test/integration/milestone3.sh                 # ~12 min
 bash test/integration/milestone4.sh                 # ~6 min
 bash test/integration/milestone5.sh                 # ~10 min
 bash test/integration/milestone6.sh                 # ~10 min
+bash test/integration/milestone7.sh                 # ~4 min
 ```
 
 Each prints `MILESTONE n PROOF: GREEN` and exits 0, and each ends by destroying
@@ -230,6 +262,10 @@ they are not.
 ./careenage bed up --config configs/example-org.yaml --bed configs/kwok-bed.yaml --name bed6
 ./careenage replay run --config configs/example-org.yaml --name bed6 \
   --infra /path/to/infra --from REF_A --to REF_B --replay topology
+
+# The CI adapters. `ci conform` checks that the GitHub Action and the GitLab CI
+# component still delegate to the one shared body with the same inputs.
+./careenage ci conform
 ```
 
 State (run identity, kubeconfigs, rendered objects) lives outside the repo,
@@ -238,10 +274,10 @@ default `~/.careenage`, override with `CAREENAGE_HOME`. Pinned testers live in
 
 ## Proofs
 
-All six are shell scripts; each needs Docker running and `kind`, `kubectl`,
+All seven are shell scripts; each needs Docker running and `kind`, `kubectl`,
 `helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestones 4 and 6 also
-use `jq` and `ruby`; milestones 5 and 6 also use `git`). They create real
-clusters and are slow.
+use `jq` and `ruby`; milestones 5 and 6 also use `git`). Most create real
+clusters and are slow; milestone 7 creates one small cluster.
 ```sh
 test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace write,
                                  # delete, caller --context, foreign cluster -> 4
@@ -267,6 +303,12 @@ test/integration/milestone6.sh   # a mixed kind+KWOK bed reproduces its declared
                                  # node; the SAME rollout on a bed without the
                                  # simulated zone cannot place its last replica
                                  # -> red (exit 1)
+test/integration/milestone7.sh   # both CI adapters conform to one shared body;
+                                 # the shared body passes the exit code through
+                                 # against a live bed in each platform's output
+                                 # shape; Transient (3) is retried once and a
+                                 # refusal (4) is not; a tampered adapter -> red
+                                 # (exit 1); the getting-started path is timed
 ```
 
 ## Environment prerequisites
@@ -489,6 +531,33 @@ Milestone 6:
   `backstop_image` pin. They still calibrate against the POLICY bed (`bed3`),
   which has every pin they record - so `milestone3.sh`'s `registry lint --name
   bed3` checks them too.
+
+Milestone 7:
+
+- **The CLI's own flags must come BEFORE a literal `--`.** `kubectl` separates
+  the CLI's flags from the caller's kubectl arguments with `--`, so an adapter
+  that appends `--config`/`--name` at the end hands them to kubectl, which
+  refuses them. The shared adapter splices its flags in before the first `--`
+  (and appends them otherwise, which is where the other subcommands expect
+  them).
+- **A proof script runs under `set -e`, so a command that is EXPECTED to fail
+  aborts it.** The stub that must exit 4 for the no-retry check kills the script
+  unless the status is captured: `rc=0; cmd || rc=$?`, never `cmd; rc=$?`.
+- **A composite action's `run` is one step, and `ci conform` forbids logic in
+  it.** One invocation of `ci/adapter.sh`; no `||`, no `&&`, no `;`, no second
+  step, no `before_script`. Anything else is exactly the drift the conformance
+  check exists to catch.
+- **The conformance proof cannot run the CI engines.** careenage cannot execute a
+  GitHub Actions job or a GitLab runner locally, so the proof runs the shared
+  body and checks the manifests against the contract. That proves the adapters
+  delegate with the same inputs; it does NOT prove the platform's scheduling.
+  Say so (the registry claim and `docs/KNOWN-LIMITS.md` do).
+- **The adapter must not write into the repo.** A CI checkout may be read-only,
+  and polluting it is worse than useless; use `mktemp -d` for the temp files it
+  needs to splice arguments safely.
+- **A GitLab component's job name comes from an input** (`careenage:$[[ inputs.name ]]`),
+  so an input with characters a job name cannot carry would produce an invalid
+  configuration. Bed names are simple; keep it that way.
 
 Known warts (small, not yet fixed):
 

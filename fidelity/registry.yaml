@@ -615,3 +615,41 @@ checks:
             gator: v3.24.0
             kwok_chart: 0.3.0
             kyverno: v1.20.0
+    - id: ci-adapters-share-one-body
+      claim: The GitHub Action and the GitLab CI component are thin wrappers over one shared body - they declare the same inputs and carry no logic of their own - so a careenage command means the same thing on either runner.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The shipped adapters conform, and the shared body runs a real command against a live bed, passing the exit code through and writing each platform's own output shape.
+        how: milestone7.sh runs `careenage ci conform` (exit 0) and runs the shared body against a fixture bed through GitHub's and GitLab's output paths.
+      negative:
+        what: An adapter that grew a second step, or one that calls the CLI directly instead of delegating, does not conform.
+        how: milestone7.sh tampers a copy of the action and requires conformance to fail (exit 1); internal/ci's tests pin each such control (second step, bypass, inline logic, missing input, before_script).
+      evidence: test/integration/milestone7.sh, internal/ci/ci_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kwok_chart: 0.3.0
+            kyverno: v1.20.0
+    - id: ci-retries-only-transient
+      claim: The adapter retries Transient (3) exactly once and never retries a refusal (4), passing every other code through unchanged.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A run that fails transiently and then succeeds is retried to a pass, and the command ran twice.
+        how: milestone7.sh drives the shared body with a stub that exits 3 then 0 and requires exit 0 with two invocations.
+      negative:
+        what: A refusal is passed through without a retry, and a persistent transient is given up on rather than looped.
+        how: milestone7.sh requires a stub that exits 4 to run once, and a stub that always exits 3 to run twice and still exit 3 - never a pass.
+      evidence: test/integration/milestone7.sh
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kwok_chart: 0.3.0
+            kyverno: v1.20.0

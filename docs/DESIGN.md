@@ -311,6 +311,34 @@ modules, and a ref with a remote backend or a cloud provider that is not pointed
 at a local endpoint is refused (exit 4) before anything runs: careenage must not
 be the thing that runs a real apply.
 
+## CI: one CLI, two thin adapters
+
+**The exit codes are the contract, and nothing else is.** A check's result is a
+number: 0 pass, 1 fail, 2 baseline failed or `RUN INVALID`, 3 transient, 4
+refused. Only 0 and 1 count as a run that produced a verdict, so 2 — "the run
+saw nothing" — must read as red, not as green. Anything that consumes careenage
+consumes those codes.
+
+**Adapters are thin, and there are exactly two of them over one body.** A
+reusable GitHub Action and a GitLab CI component each declare the same inputs and
+invoke the same shared body (`ci/adapter.sh`); they carry no logic of their own —
+no conditionals, no retries, no interpretation of the result. Two platforms with
+their own command lines would be two implementations that drift; two platforms
+that both call one body cannot. `careenage ci conform` checks the real files, so
+an adapter that grew a step, dropped an input or stopped delegating fails rather
+than diverging quietly.
+
+**The one rule the adapter owns is the one rule the contract states.** Transient
+(3) is the only code CI may retry — a download failed, and that says nothing
+about the code under test — so the body retries it exactly once and passes every
+other code straight through. A refusal (4) is never retried: the target or the
+input was wrong, and repeating it would only waste a runner.
+
+**docker-in-docker is a first-class mode.** A bed is a real cluster, so a runner
+must provide a Docker daemon. Because every bed already gets its own private
+kubeconfig and never touches the shared one, a CI runner needs no pre-existing
+kubeconfig and one job cannot repoint another.
+
 ## Failures report the system's own account
 
 A rollout that times out says nothing on its own: the reason is in the cluster's

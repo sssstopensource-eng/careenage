@@ -141,6 +141,26 @@ ones that affect a check.
   state; a broken rollout surfaces through the helm release failing (`--wait`),
   not through the pod-level comparison.
 
+## CI adapters
+
+- **The platform engines are not run locally.** careenage cannot execute a
+  GitHub Actions job or a GitLab runner on your machine, so the conformance
+  proof runs the shared body (`ci/adapter.sh`) directly and checks the two
+  manifests against the contract. What that proves is that the adapters delegate
+  to one body with the same inputs and carry no logic of their own; what it does
+  not prove is that GitHub or GitLab schedules the job as intended. That part is
+  tested by the platforms themselves.
+- **A runner must provide Docker.** A bed is a real cluster, so a runner without
+  a Docker daemon cannot bring one up. It can still run the checks that need no
+  cluster (`ci conform`, `registry lint`, `policy test`).
+- **kind in docker-in-docker needs a privileged or a properly configured
+  daemon.** A dind service that cannot create containers will fail at `bed up`,
+  and the failure names kind's container creation, not careenage.
+- **The fifteen-minute guide is timed on one laptop, not on a runner.** CI
+  runners differ in CPU, disk and image-pull speed, so the guide promises a
+  path that works, not a budget every runner will meet.
+
 ## Not yet built
 
-- **The CI adapters** (milestone 7) are not built yet.
+- **v1 is milestones 1–7.** Crossplane, Istio and further replays come after v1,
+  as plugins. An interactive developer playground is a non-goal.
