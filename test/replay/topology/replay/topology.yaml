@@ -1,0 +1,23 @@
+# The topology rollout's declaration, read from the infra repo at each ref.
+#
+# The rollout is a Deployment spread one pod per zone that REQUIRES `zones`
+# eligible zones (minDomains), so it CANNOT complete unless the cluster has that
+# many zones. The from-ref declares a size the bed already satisfies; the to-ref
+# scales it past what a bed without the simulated zone can hold.
+#
+# `zones` is a fixed part of the pod template (not the replica count), so scaling
+# the rollout reuses the same ReplicaSet: the replay is a scale-up whose success
+# depends only on the topology.
+
+workload:
+  name: topology-spread
+  image: registry.k8s.io/pause:3.9
+
+# The rollout requires this many eligible zones; it is the topology the check
+# depends on.
+zones: 3
+
+# Replicas at the from-ref (the baseline).
+replicasFrom: 2
+# Replicas at the to-ref. With zones equal to it, the pods spread one per zone.
+replicasTo: 3

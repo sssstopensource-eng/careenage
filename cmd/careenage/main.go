@@ -382,7 +382,10 @@ func registrySource(ctx context.Context, name, stateDir string) (fidelity.LiveSo
 	if err != nil {
 		return fidelity.LiveSource{}, err
 	}
-	pins := map[string]string{"gatekeeper_chart": addons.GatekeeperChartVersion}
+	pins := map[string]string{
+		"gatekeeper_chart": addons.GatekeeperChartVersion,
+		"kwok_chart":       addons.KWOKChartVersion,
+	}
 	for _, tool := range tools.Names() {
 		pin, err := tools.PinFor(tool)
 		if err != nil {
@@ -576,7 +579,7 @@ func runReplay(ctx context.Context, args []string) error {
 	sub := args[0]
 	fs := flag.NewFlagSet("replay "+sub, flag.ContinueOnError)
 	common := registerCommon(fs)
-	pluginName := fs.String("replay", "helm", "the replay plugin: helm or terraform")
+	pluginName := fs.String("replay", "helm", "the replay plugin: helm, terraform or topology")
 	infraRepo := fs.String("infra", "", "path to the infra git repo (required for run)")
 	fromRef := fs.String("from", "", "the from-ref (the last deployed revision)")
 	toRef := fs.String("to", "", "the to-ref (the proposed revision)")
