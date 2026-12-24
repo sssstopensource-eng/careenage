@@ -211,6 +211,43 @@ Refreshing the numbers is mechanical (`registry calibrate --write`); whether a
 claim is still verified is a human decision, so the tool refreshes the numbers and
 touches no tag.
 
+## Drift: a snapshot of the real thing, checked against the bed
+
+**The snapshot command is the only code that may touch a real context.** Every
+other path in careenage is guarded so that automation cannot reach a real
+cluster; the snapshot is the one deliberate exception, and it is a separate,
+explicit command rather than a flag on something else. It is narrowed three ways:
+
+- **An allowlist of contexts, from the org config.** `readOnlyContexts` names the
+  only contexts the snapshot may read, and an empty list refuses every one - so a
+  fresh clone cannot reach a real cluster until an adopter says which contexts are
+  safe. A context that is not on the list is a refusal, not a warning.
+- **A read-only guard.** The capture goes through the same guarded kubectl path as
+  everything else, but with the verb set reduced to reads, the ownership checker
+  removed (so no write can be proven and none is attempted), and an outright
+  refusal to read Secrets, pod specs or logs. The read-only property lives in the
+  one wrapper, not in the discipline of the caller.
+- **A schema-validated, versioned manifest that can be committed.** The output is
+  a manifest of CRDs, controller fingerprints, served policies, node topology and
+  the Kubernetes minor. It is validated against a schema before it is written, and
+  a version this build does not know is refused rather than parsed best-effort.
+
+**The drift check compares the bed against the manifest, never against a live
+environment.** So the check that gates a suite needs no real access at all. A bed
+that serves a CRD the manifest does not list, or a CRD whose schema hash differs,
+or a different Kubernetes minor, is drift; a difference is accepted only by an
+allowlist entry that names the difference and gives a reason, and an entry without
+a reason is refused at load. The comparison is CRD-centric on purpose: node counts
+are recorded but not treated as drift, because a bed reproduces topology only
+where behaviour depends on it.
+
+**A controller with no published version is pinned by its CRD schema.** Hash the
+CRD's served schemas in a stable order and you have an identity that changes
+exactly when the controller's API surface changes. It is the same hash the
+fidelity registry records for a CRD, from the same function, so a fingerprint
+taken from a real environment and one taken from a bed are directly comparable -
+which is what makes the drift check and the registry agree.
+
 ## Failures report the system's own account
 
 A rollout that times out says nothing on its own: the reason is in the cluster's

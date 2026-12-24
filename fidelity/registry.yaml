@@ -406,3 +406,79 @@ checks:
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
             kyverno: v1.20.0
+    - id: snapshot-read-only-refuses-real-writes
+      claim: Capturing a real environment is read-only by construction - the snapshot never writes, and never reads Secrets, pod specs or logs.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A capture through an allowlisted context reads CRDs, nodes and the server version and writes a schema-valid manifest.
+        how: milestone4.sh captures a manifest from a stand-in context and requires the manifest to be schema-valid with CRD entries.
+      negative:
+        what: A context not on readOnlyContexts is refused (exit 4), and the read-only guard refuses writes and the sensitive resources whatever the verb.
+        how: milestone4.sh requires exit 4 for a non-allowlisted context; internal/execx's read-only guard test requires Refused for apply/create/patch/exec/logs and for reads of secrets and pods.
+      evidence: test/integration/milestone4.sh, internal/execx/execx_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: drift-crd-snapshot-gates-suite
+      claim: A bed's served CRDs are compared against a committed snapshot manifest, and any difference not on the allowlist fails the run.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A bed whose CRD surface matches the manifest passes the drift check (exit 0).
+        how: milestone4.sh mirrors the bed's CRDs into a stand-in, captures a manifest from it, and the drift check against the bed exits 0.
+      negative:
+        what: A changed schema hash and a manifest CRD the bed does not serve both fail (exit 1); a comparison where neither side lists a CRD is RUN INVALID (exit 2).
+        how: milestone4.sh tampers a hash and adds a phantom CRD and requires exit 1; internal/snapshot's test requires RUN INVALID for an empty comparison.
+      evidence: test/integration/milestone4.sh, internal/snapshot/snapshot_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: drift-allowlist-carries-a-reason
+      claim: An accepted drift must name the difference and give a reason; an allowlisted difference is reported but does not fail the run.
+      tag: verified
+      oracle: direct
+      positive:
+        what: With the difference allowlisted and justified, the drift run is green (exit 0) and the difference is still printed.
+        how: milestone4.sh writes an allowlist entry with a reason for the changed CRD and requires exit 0.
+      negative:
+        what: An allowlist entry with no reason is refused at load (exit 1).
+        how: milestone4.sh writes an entry with no reason and requires the run to fail; internal/snapshot's test requires LoadAllowlist to reject it.
+      evidence: test/integration/milestone4.sh, internal/snapshot/snapshot_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0
+    - id: controller-fingerprint-by-crd-schema
+      claim: A controller that publishes no version is pinned by the SHA-256 of the CRD schema it serves - the same hash the fidelity registry records.
+      tag: verified
+      oracle: direct
+      positive:
+        what: Every controller fingerprint in a captured manifest equals the schema hash of its CRD.
+        how: milestone4.sh captures a manifest and requires each controller's fingerprint to equal its CRD's hash.
+      negative:
+        what: A changed CRD schema changes the fingerprint, so the drift check reports it.
+        how: milestone4.sh changes one CRD's hash and requires drift (exit 1); fidelity.CRDSchemaHash is the single definition shared by the registry and the snapshot.
+      evidence: test/integration/milestone4.sh, internal/fidelity/calibrate.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            backstop_image: sha256:8b576606dbb5bd1883be268456a0045e16c0cb82de270a75abcfe562ab414ec2
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kyverno: v1.20.0

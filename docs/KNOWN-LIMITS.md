@@ -85,12 +85,25 @@ ones that affect a check.
   in the Go source. The provenance predicate uses plain string operations
   instead, which is also exact.
 
+## Drift and snapshots
+
+- **The drift check compares CRDs, not the whole environment.** The manifest also
+  records served policies, node topology and the Kubernetes minor, but only the
+  CRD surface (name, served versions, schema hash) and the minor are compared. A
+  bed reproduces topology only where behaviour depends on it, so node counts are
+  recorded but not a drift; policies are recorded but not compared.
+- **A stand-in cluster is a stand-in.** In the proof a second kind cluster plays
+  the real environment and the bed's CRDs are mirrored into it, so the CRD surface
+  matches by construction. It has kind's defaults, not a real cluster's, so a
+  claim about the real thing is only as good as what was captured.
+- **A fingerprint identifies a schema, not a release.** A controller fingerprint
+  changes exactly when its CRD schema changes, which is what makes it a stable
+  identity - but mapping a fingerprint to an upstream release is a separate,
+  manual step. The manifest's `release` field is empty until someone supplies it.
+
 ## Not yet built
 
 - **KWOK nodes** (milestone 6) are refused at load time rather than silently
   ignored.
-- **Whole-platform replay** (milestone 5), **CRD drift** (milestone 4) and the
-  **CI adapters** (milestone 7) are not built yet.
-- **The registry's snapshots** and the read-only `snapshot` command from a real
-  context (milestone 4) do not exist yet, so every calibration today comes from a
-  bed.
+- **Whole-platform replay** (milestone 5) and the **CI adapters** (milestone 7)
+  are not built yet.

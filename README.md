@@ -19,7 +19,7 @@ inspected and repaired before it goes back in.
 
 ## Status
 
-Milestones 1, 2 and 3 are complete and proven green:
+Milestones 1, 2, 3 and 4 are complete and proven green:
 
 1. **Guarded bed.** A declarative bed comes up (kind + floci with IAM enforcement
    on), the guards hold, and the tool refuses when pointed at a different cluster.
@@ -31,6 +31,11 @@ Milestones 1, 2 and 3 are complete and proven green:
    backstop webhook for when the main policy webhook fails open — and a registry
    that says what each pass is worth, with calibration hashes that fail the lint
    when the bed moves under them.
+4. **Drift.** A read-only `snapshot` command captures a committed manifest of a
+   real environment (the only code allowed to touch a real context, gated by an
+   allowlist and a read-only guard), and a `drift` check compares a bed's served
+   CRDs against that manifest and fails the run on any difference not covered by
+   an allowlist entry that carries a reason.
 
 Not ready for adoption yet.
 
@@ -52,6 +57,7 @@ internal/emulator/floci   the floci implementation (v1)
 internal/addons           the ACK, kro and Gatekeeper installers
 internal/policy           the rule set, its engine translations and the value grid
 internal/fidelity         the fidelity registry: schema, lint and calibration
+internal/snapshot         environment snapshot (read-only capture) + the drift check
 internal/tools            the pinned testers (gator, Kyverno CLI, Chainsaw)
 internal/bed              bed lifecycle
 configs/example-org.yaml  the example org config the test suite runs against
@@ -59,6 +65,9 @@ configs/example-bed.yaml  the example declarative bed spec
 configs/policy-bed.yaml   a bed with the admission-policy layer
 fidelity/schema.json      the registry's contract
 fidelity/registry.yaml    what the replica claims, and what each claim is worth
+snapshot/schema.json      the snapshot manifest's contract
+snapshot/example-manifest.yaml  an example committed snapshot
+snapshot/drift-allowlist.yaml   accepted drift, each entry with a reason
 test/chainsaw             declarative assertions run against a live bed
 test/integration          the milestone proofs
 ```
@@ -140,6 +149,28 @@ stale claim keep reading as verified.
 ./careenage registry calibrate --name bed3 --write   # refresh the numbers, touch no tag
 ```
 
+## Drift and snapshots
+
+`snapshot capture` is the **only** command allowed to touch a real kubeconfig
+context. It is gated by the org config's `readOnlyContexts` allowlist (an empty
+list refuses every real context), it reads through a **read-only** guard (reads
+only — never a write, and never Secrets, pod specs or logs), and it writes a
+versioned, schema-validated manifest you commit. `snapshot drift` compares a
+bed's served CRDs against that manifest — never against a live cluster — and
+fails on any difference not covered by an allowlist entry that carries a reason.
+A controller that publishes no version is pinned by the SHA-256 of the CRD schema
+it serves, the same hash the fidelity registry records.
+
+```sh
+# Capture a manifest from an allowlisted real context (read-only).
+./careenage snapshot capture --config configs/example-org.yaml \
+  --context acme-staging-admin --out snapshot/manifest.yaml
+
+# Compare a bed against the committed manifest.
+./careenage snapshot drift --config configs/example-org.yaml --name bed4 \
+  --manifest snapshot/manifest.yaml
+```
+
 ## Try it
 
 Requires Docker, Go 1.24+, `kind` and `kubectl` on PATH.
@@ -181,5 +212,5 @@ Only 0 and 1 count as proof that a check ran.
 
 - `docs/DESIGN.md` — why each principle exists.
 - `docs/KNOWN-LIMITS.md` — what the replica does not reproduce, from day one.
-- `test/integration/milestone{1,2,3}.sh` — the proofs, each with its negative
+- `test/integration/milestone{1,2,3,4}.sh` — the proofs, each with its negative
   controls.

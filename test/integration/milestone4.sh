@@ -16,7 +16,8 @@
 #   - a CRD listed in the manifest but absent from the bed is drift (exit 1)
 #   - an allowlist entry with no reason is refused at load (exit 1)
 #
-# Requires: docker, kind, kubectl, jq, go. Expensive: creates two kind clusters.
+# Requires: docker, kind, kubectl, jq, ruby, go. Expensive: two kind clusters.
+# (jq handles the JSON CRD copy; ruby handles the manifest, which is YAML.)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -93,7 +94,7 @@ echo "== positive: capture a manifest from the stand-in context =="
 expect_exit 0 "capture through the allowlist" -- \
   ./careenage snapshot capture --config "$ORG_STANDIN" --context "kind-$STANDIN" \
   --kubeconfig "$KC_STANDIN" --out "$MANIFEST"
-manifest_crds="$(jq '.crds | length' "$MANIFEST" 2>/dev/null || echo 0)"
+manifest_crds="$(ruby -ryaml -e 'puts (YAML.load_file(ARGV[0])["crds"] || []).length' "$MANIFEST" 2>/dev/null || echo 0)"
 if [ "$manifest_crds" -gt 0 ]; then
   echo "  ok: manifest written with $manifest_crds CRD entries"
 else
@@ -101,8 +102,13 @@ else
 fi
 
 echo "== controller fingerprinting: every fingerprint equals its CRD's schema hash =="
-if jq -e '. as $m | ($m.controllers | length) > 0 and all($m.controllers[]; . as $c | ($m.crds | map(select(.name == $c.crd)) | .[0].hash) == $c.fingerprint)' "$MANIFEST" >/dev/null; then
-  echo "  ok: $(jq '.controllers | length' "$MANIFEST") controller fingerprints match their CRD hashes"
+if ruby -ryaml -e '
+m = YAML.load_file(ARGV[0])
+raise "no controllers recorded" if (m["controllers"] || []).empty?
+h = (m["crds"] || []).to_h { |c| [c["name"], c["hash"]] }
+m["controllers"].each { |c| raise "mismatch for #{c["crd"]}" unless h[c["crd"]] == c["fingerprint"] }
+' "$MANIFEST"; then
+  echo "  ok: controller fingerprints match their CRD hashes"
 else
   echo "  FAIL: a controller fingerprint does not match its CRD hash" >&2; fail=1
 fi
@@ -114,24 +120,30 @@ expect_exit 0 "drift: bed matches the manifest" -- \
 
 echo "== negative control: a changed CRD schema is drift (exit 1) =="
 TAMPERED="$work/manifest-tampered.yaml"
-jq '.crds[0].hash = (.crds[0].hash[0:-1] + (if (.crds[0].hash[-1:] == "0") then "1" else "0" end))' \
-  "$MANIFEST" > "$TAMPERED"
+ruby -ryaml -e '
+m = YAML.load_file(ARGV[0])
+h = m["crds"][0]["hash"]
+m["crds"][0]["hash"] = h[0..-2] + (h[-1] == "0" ? "1" : "0")
+File.write(ARGV[1], YAML.dump(m))
+' "$MANIFEST" "$TAMPERED"
 expect_exit 1 "drift detects a changed CRD schema" -- \
   ./careenage snapshot drift --config "$ORG" --name "$NAME" \
   --manifest "$TAMPERED" --allowlist "$REPO/snapshot/drift-allowlist.yaml"
 
 echo "== negative control: a CRD listed but absent from the bed is drift (exit 1) =="
 EXTRA="$work/manifest-extra.yaml"
-jq --arg h "sha256:$(printf 'a%.0s' $(seq 1 64))" \
-  '.crds += [{"name":"ghost.example.com","versions":["v1"],"hash":$h}]' \
-  "$MANIFEST" > "$EXTRA"
+ruby -ryaml -e '
+m = YAML.load_file(ARGV[0])
+m["crds"] << {"name" => "ghost.example.com", "versions" => ["v1"], "hash" => "sha256:" + ("a" * 64)}
+File.write(ARGV[1], YAML.dump(m))
+' "$MANIFEST" "$EXTRA"
 expect_exit 1 "drift detects a CRD the bed does not serve" -- \
   ./careenage snapshot drift --config "$ORG" --name "$NAME" \
   --manifest "$EXTRA" --allowlist "$REPO/snapshot/drift-allowlist.yaml"
 
 echo "== positive: an allowlisted difference turns the red drift green =="
 ALLOW="$work/allow.yaml"
-FIRST_CRD="$(jq -r '.crds[0].name' "$MANIFEST")"
+FIRST_CRD="$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0])["crds"][0]["name"]' "$MANIFEST")"
 cat > "$ALLOW" <<YAML
 version: 1
 allow:
