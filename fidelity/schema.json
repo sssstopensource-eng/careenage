@@ -2,13 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/forrestthomas/careenage/fidelity/schema.json",
   "title": "careenage fidelity registry",
-  "description": "One entry per thing the replica claims, with how far that claim can be trusted. The schema is the contract; the lint (internal/fidelity) adds the rules a schema cannot express.",
+  "description": "One entry per thing the replica claims, with how far that claim can be trusted. The schema is the contract; the lint (internal/fidelity) adds the rules a schema cannot express. A field may be added while the registry and this schema ship together in one repo; once the registry is published for adopters to extend, adding a field becomes a new major version (see docs/research/R9-registry-lifecycle.md).",
   "type": "object",
   "required": ["version", "checks"],
   "additionalProperties": false,
   "properties": {
     "version": {
       "const": 1
+    },
+    "canonical_bed": {
+      "type": "string",
+      "description": "The one bed this registry is calibrated to. `careenage registry calibrate --write` refuses a write from any other bed, so the numbers cannot be silently replaced by those of a cluster that cannot even produce every pin."
     },
     "checks": {
       "type": "array",

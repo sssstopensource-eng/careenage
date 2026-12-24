@@ -16,6 +16,11 @@
 # and touches no tag: whether a claim is still verified is a human decision.
 
 version: 1
+# The one bed this file is calibrated to. `calibrate --write` refuses to
+# overwrite these numbers from any other bed: the policy bed is the only bed that
+# carries every layer every claim was measured against, and a bed without the
+# policy layer (the KWOK bed) cannot even supply the backstop image pin.
+canonical_bed: bed3
 checks:
     - id: bed-run-identity
       claim: A bed carries a run identity that a real cluster cannot hold, so a run cannot be repointed at one.

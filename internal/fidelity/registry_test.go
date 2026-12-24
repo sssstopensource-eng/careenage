@@ -78,6 +78,10 @@ func writeRegistry(t *testing.T, body string) string {
 // schemaPath is the shipped schema, relative to this package.
 const schemaPath = "../../fidelity/schema.json"
 
+// repoRoot is the directory a registry's evidence paths are relative to, seen
+// from this package's directory - what the CLI passes as --root.
+const repoRoot = "../.."
+
 // TestLoadRejectsASchemaViolation is the negative control for the schema: a
 // registry missing a case must not load, because a check with no negative side
 // has never been shown to be able to fail.
@@ -167,7 +171,7 @@ func TestLintCatchesWeakerClaims(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := &Registry{Version: 1, Checks: []Check{goodCheck()}}
 			tc.mutate(reg)
-			findings := Lint(reg)
+			findings := Lint(reg, repoRoot)
 			if len(findings) == 0 {
 				t.Fatalf("the lint accepted %s", tc.name)
 			}
@@ -188,7 +192,7 @@ func TestLintCatchesWeakerClaims(t *testing.T) {
 // negative cases above cannot pass for the wrong reason.
 func TestLintAcceptsAGoodCheck(t *testing.T) {
 	reg := &Registry{Version: 1, Checks: []Check{goodCheck()}}
-	if findings := Lint(reg); len(findings) > 0 {
+	if findings := Lint(reg, repoRoot); len(findings) > 0 {
 		t.Errorf("the lint rejected a check that satisfies every rule: %v", findings)
 	}
 }
@@ -299,6 +303,108 @@ checks:
 	}
 }
 
+// TestLintFlagsEvidenceThatNoLongerExists pins the evidence rule: a claim cannot
+// rot the way an unrun proof does, but it can cite a proof that was renamed or
+// deleted and go on reading as verified.
+func TestLintFlagsEvidenceThatNoLongerExists(t *testing.T) {
+	reg := &Registry{Version: 1, Checks: []Check{goodCheck()}}
+	if findings := Lint(reg, repoRoot); len(findings) != 0 {
+		t.Fatalf("the good check's evidence is a real file: %v", findings)
+	}
+	reg.Checks[0].Evidence = "test/integration/milestone99.sh"
+	if findings := Lint(reg, repoRoot); !mentionsFinding(findings, "does not exist") {
+		t.Fatalf("a claim citing a file that is not there must be a finding, got %v", findings)
+	}
+}
+
+// TestLintDoesNotStatACommand: an evidence entry may be a command rather than a
+// path ("careenage policy test" - the shipped registry has one). A command is
+// what was run, not a file a reader can open, so it must not be stat'd; the
+// paths beside it still must be.
+func TestLintDoesNotStatACommand(t *testing.T) {
+	reg := &Registry{Version: 1, Checks: []Check{goodCheck()}}
+	reg.Checks[0].Evidence = "careenage policy test; test/integration/milestone3.sh"
+	if findings := Lint(reg, repoRoot); len(findings) != 0 {
+		t.Errorf("a command must not be treated as a path: %v", findings)
+	}
+	reg.Checks[0].Evidence = "careenage policy test; test/integration/milestone99.sh"
+	if findings := Lint(reg, repoRoot); !mentionsFinding(findings, "does not exist") {
+		t.Errorf("a path beside a command is still checked, got %v", findings)
+	}
+}
+
+// TestCalibrationWriteRefusals pins the gates on `calibrate --write`: the wrong
+// bed, a pin the bed cannot supply, and a lint finding the write would
+// introduce. Each is a way the registry could be left reading as verified
+// against a bed that never produced its numbers.
+func TestCalibrationWriteRefusals(t *testing.T) {
+	withPins := func(pins map[string]string) *Registry {
+		r := &Registry{Version: 1, CanonicalBed: "bed3", Checks: []Check{goodCheck()}}
+		r.Checks[0].CalibratedAgainst.Pins = pins
+		return r
+	}
+	clone := func(r *Registry) *Registry {
+		out := &Registry{Version: r.Version, CanonicalBed: r.CanonicalBed, Checks: make([]Check, len(r.Checks))}
+		copy(out.Checks, r.Checks)
+		return out
+	}
+
+	t.Run("the canonical bed with nothing dropped is writable", func(t *testing.T) {
+		before := withPins(map[string]string{"gator": "v3.24.0", "backstop_image": "sha256:x"})
+		if got := CalibrationWriteRefusals(before, clone(before), "bed3", repoRoot); len(got) != 0 {
+			t.Errorf("want no refusal, got %v", got)
+		}
+	})
+
+	t.Run("another bed is refused", func(t *testing.T) {
+		before := withPins(map[string]string{"gator": "v3.24.0"})
+		got := CalibrationWriteRefusals(before, clone(before), "bed6", repoRoot)
+		if !mentions(got, "calibrated to bed") {
+			t.Errorf("want a canonical-bed refusal, got %v", got)
+		}
+	})
+
+	t.Run("a registry that declares no canonical bed is not gated on it", func(t *testing.T) {
+		before := withPins(map[string]string{"gator": "v3.24.0"})
+		before.CanonicalBed = ""
+		if got := CalibrationWriteRefusals(before, clone(before), "bed6", repoRoot); len(got) != 0 {
+			t.Errorf("want no refusal when no canonical bed is declared, got %v", got)
+		}
+	})
+
+	t.Run("a dropped pin is refused", func(t *testing.T) {
+		before := withPins(map[string]string{"gator": "v3.24.0", "backstop_image": "sha256:x"})
+		after := clone(before)
+		// The bed has no policy layer, so it supplies no backstop image.
+		after.Checks[0].CalibratedAgainst.Pins = map[string]string{"gator": "v3.24.0"}
+		got := CalibrationWriteRefusals(before, after, "bed3", repoRoot)
+		if !mentions(got, "backstop_image") {
+			t.Errorf("want a dropped-pin refusal naming the pin, got %v", got)
+		}
+	})
+}
+
+// mentions reports whether any refusal string contains substr. The refusals are
+// sentences for a human, so the test asserts on the phrase.
+func mentions(strs []string, substr string) bool {
+	for _, s := range strs {
+		if strings.Contains(s, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsFinding is mentions for lint findings, which carry an id and a problem.
+func mentionsFinding(findings []LintResult, substr string) bool {
+	for _, f := range findings {
+		if strings.Contains(f.Problem, substr) {
+			return true
+		}
+	}
+	return false
+}
+
 // TestShippedRegistrySatisfiesTheSchemaAndLint runs the registry that ships in
 // the repo through the same checks CI runs. It does not calibrate against a bed:
 // that needs a live cluster, and the proof does it.
@@ -310,7 +416,7 @@ func TestShippedRegistrySatisfiesTheSchemaAndLint(t *testing.T) {
 	if len(reg.Checks) == 0 {
 		t.Fatal("the shipped registry has no checks")
 	}
-	if findings := Lint(reg); len(findings) > 0 {
+	if findings := Lint(reg, repoRoot); len(findings) > 0 {
 		for _, f := range findings {
 			t.Errorf("%s: %s", f.ID, f.Problem)
 		}

@@ -67,6 +67,13 @@ jobs:
         # version of this check worth gating on: an unreachable advisory somewhere
         # in the dependency tree is not a reason to block a pull request.
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: staticcheck
+        # staticcheck's DEFAULT check set, which is clean on this tree: a ratchet
+        # rather than a cleanup, so it locks the current state with no review
+        # noise. Run with -checks=all it also reports one style finding the
+        # default set hides (ST1020, internal/policy/kyverno.go); see
+        # docs/research/R6-supply-chain.md.
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: the adapters conform to one shared body
         run: go run ./cmd/careenage ci conform
       - name: the fidelity registry satisfies its schema and lint

@@ -79,9 +79,15 @@ tranches, each with a test where a test applies:
   the registry it was measured against. The bundle is written whatever the
   verdict, and the adapters expose the path as an `evidence` output so CI can
   upload it.
+- **R6 and R9's mechanical recommendations** (see `docs/research/`):
+  `.github/dependabot.yml` with grouped k8s.io/golang-x/aws and actions updates;
+  a `staticcheck` step in the `verify` job; the `calibrate --write` gates (the
+  canonical bed, a dropped pin, an introduced lint finding) over an atomic write;
+  and an evidence-existence rule in the registry lint.
 
 Still open: **F7** (real-environment dry-run agreement — needs a real cluster,
-a policy question rather than a research one) and the research briefs R1–R9.
+a policy question rather than a research one) and the remaining research briefs
+(R1–R5, R7, R8; R6 and R9 are delivered under `docs/research/`).
 
 ## What milestone 7 added
 
@@ -235,6 +241,8 @@ ci/adapter.sh             the ONE body both CI adapters invoke
 action.yml                the reusable GitHub Action (a thin wrapper)
 templates/careenage.yml   the GitLab CI component (a thin wrapper)
 .github/workflows/ci.yml  careenage's own CI (on GitHub)
+.github/dependabot.yml   grouped dependency updates (read its header: the
+                          kubernetes group is the one that invalidates calibration)
 docs/ADVERSARIAL-REVIEW.md  the v1 review, its findings and the tranches
 docs/research/            the research briefs the review set (R6, R9 so far)
 docs/GETTING-STARTED.md   from a fresh clone to a running bed
@@ -252,7 +260,7 @@ pass has evidence behind it. From a clean checkout of the branch:
 go build ./... && go vet ./... && go test ./...     # fast; no cluster needed
 go build -o careenage ./cmd/careenage
 ./careenage ci conform                              # the adapters delegate to one body
-./careenage registry lint                           # the registry satisfies its schema and lint
+./careenage registry lint                              # the registry satisfies its schema and lint
 
 bash test/integration/milestone1.sh                 # ~4 min
 bash test/integration/milestone2.sh                 # ~10 min
@@ -600,6 +608,29 @@ Milestone 7:
 - **A GitLab component's job name comes from an input** (`careenage:$[[ inputs.name ]]`),
   so an input with characters a job name cannot carry would produce an invalid
   configuration. Bed names are simple; keep it that way.
+
+Post-v1 (the registry's own lifecycle):
+
+- **`calibrate --write` is gated; `--force` is the only way past it.** The gates
+  are the registry's `canonical_bed`, a pin the named bed cannot supply (pins are
+  replaced wholesale, so a bed with no policy layer would silently DROP the
+  backstop image pin), and a lint finding the write would introduce. `--force`
+  overrides the first two and prints what it overrode, so the commit message can
+  carry it. The write itself is a temp file plus `rename`, so a failure cannot
+  leave a half-written registry.
+- **The lint stats the evidence paths, so renaming a proof fails the build.**
+  `registry lint` (run by the `verify` job and by `milestone3.sh`) now refuses a
+  claim whose evidence file is gone: a claim cannot rot the way an unrun proof
+  does, but it can cite a proof that was renamed away and go on reading as
+  verified. That failure is the point — update the claims, do not loosen the
+  rule.
+- **`--root` is the directory the evidence paths are relative to** (default `.`,
+  the repo root). Run the CLI from somewhere else and they will not resolve:
+  `registry lint --root /nonexistent` reports every path missing, which is also
+  the quickest way to see the rule working.
+- **An evidence entry may be a command, not only a path.** The field is split on
+  commas or semicolons, and an entry containing whitespace ("careenage policy
+  test") is left alone — it is what was run, not a file a reader can open.
 
 Known warts (small, not yet fixed):
 

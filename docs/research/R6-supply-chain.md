@@ -56,6 +56,8 @@ cleanup: there is nothing to fix today, so adding the step locks the current
 state with no review noise. The ST1020 is cosmetic and `ST*` is a style group —
 either fix the one comment and enable `-checks=all`, or leave the default set.
 Cost: one step in the existing `verify` job, next to govulncheck.
+**Shipped:** a `staticcheck` step pinned at `v0.8.2`, default check set, in the
+`verify` job.
 
 ## 3. Dependabot/Renovate, and the calibration interplay (the real finding)
 
@@ -103,6 +105,10 @@ nightly.
    label the group's PRs; or **(ii)** run `milestone3.sh` in the PR path for
    `kubernetes`-group PRs only. Cheapest useful thing either way: a line in the
    PR template ("did the calibration move, and did you re-run milestone3?").
+
+**Shipped:** `.github/dependabot.yml` carries those groups, with the
+recalibration sequence as the file's header comment. The gating question (i)/(ii)
+is still open — it needs a decision about cluster time on PRs, not code.
 
 ## 4. Signing and SBOM — recommend against, with reasons
 

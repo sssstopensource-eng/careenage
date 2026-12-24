@@ -305,6 +305,8 @@ func runRegistry(ctx context.Context, args []string) error {
 	registryPath := fs.String("registry", filepath.Join("fidelity", "registry.yaml"), "path to the fidelity registry")
 	schemaPath := fs.String("schema", filepath.Join("fidelity", "schema.json"), "path to the registry schema")
 	write := fs.Bool("write", false, "update the registry's calibration blocks in place (calibrate)")
+	force := fs.Bool("force", false, "override the write gates: a canonical-bed mismatch and a dropped pin (calibrate --write)")
+	root := fs.String("root", ".", "the repo root the registry's evidence paths are relative to (lint, calibrate --write)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitcode.Refusedf("%v", err)
 	}
@@ -317,7 +319,7 @@ func runRegistry(ctx context.Context, args []string) error {
 		fmt.Print(fidelity.Summarise(reg))
 		return nil
 	case "lint":
-		findings := fidelity.Lint(reg)
+		findings := fidelity.Lint(reg, *root)
 		for _, f := range findings {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", f.ID, f.Problem)
 		}
@@ -357,6 +359,28 @@ func runRegistry(ctx context.Context, args []string) error {
 			return err
 		}
 		if *write {
+			// The numbers are machine-written, so the gates around them are too.
+			// Reload the file rather than copying in memory: Recalibrate mutates
+			// the calibration maps in place, so a shallow copy would compare the
+			// registry against itself.
+			before, err := fidelity.Load(*registryPath, *schemaPath)
+			if err != nil {
+				return err
+			}
+			refusals := fidelity.CalibrationWriteRefusals(before, reg, *name, *root)
+			if len(refusals) > 0 {
+				// Say what is wrong either way: with --force it is the record of
+				// what was overridden, and the commit message is the only place
+				// that record can live.
+				fmt.Fprintf(os.Stderr, "careenage: %d reason(s) not to write %s from bed %s:\n", len(refusals), *registryPath, *name)
+				for _, r := range refusals {
+					fmt.Fprintln(os.Stderr, "  "+r)
+				}
+				if !*force {
+					return exitcode.Refusedf("refusing to overwrite %s; re-run with --force if the change is intended", *registryPath)
+				}
+				fmt.Fprintln(os.Stderr, "careenage: --force given, writing anyway")
+			}
 			if err := fidelity.WriteCalibration(*registryPath, reg); err != nil {
 				return err
 			}

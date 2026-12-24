@@ -157,6 +157,14 @@ emulator digest, the pins, and the hashes of the CRD schemas that matter. Any
 change to those invalidates the entry, and the lint says so rather than letting a
 stale claim keep reading as verified.
 
+The registry declares the one bed it is calibrated to (`canonical_bed`), and
+`calibrate --write` refuses a write from any other bed, a pin the bed cannot
+supply, or a lint finding the write would introduce — `--force` overrides the
+first two and says so. The file is replaced atomically, because losing it loses
+every claim at once. The lint also checks that a claim's evidence is still there:
+a claim cannot rot the way an unrun proof does, but it can cite a proof that was
+renamed away and go on reading as verified.
+
 ```sh
 ./careenage registry show                        # what is claimed, and what it is worth
 ./careenage registry lint                        # schema + the rules a schema cannot express

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -301,6 +302,103 @@ func Recalibrate(ctx context.Context, reg *Registry, s Source) error {
 	return nil
 }
 
+// CalibrationWriteRefusals reports every reason a recalibrated registry must not
+// be written over the registry it came from. It is the guard on
+// `calibrate --write`: the numbers are machine-written, so the gates around them
+// have to be too, and every one of these is a way a write would leave a claim
+// reading as verified against a bed that never produced it.
+//
+// before is the registry as loaded from disk; after is the same registry with
+// Recalibrate applied. root is the directory evidence paths are relative to (see
+// Lint). Each refusal is a sentence for a human; an empty result means the write
+// may go ahead.
+func CalibrationWriteRefusals(before, after *Registry, bed, root string) []string {
+	var problems []string
+	if msg := canonicalBedMismatch(after, bed); msg != "" {
+		problems = append(problems, msg)
+	}
+	for _, d := range droppedPins(before, after) {
+		problems = append(problems, fmt.Sprintf(
+			"check %s would lose its %q pin: bed %s does not provide it, and a pin that is gone cannot be invalidated",
+			d.Check, d.Pin, bed))
+	}
+	for _, f := range newLintFindings(Lint(before, root), Lint(after, root)) {
+		problems = append(problems, "the rewrite would introduce a lint finding: "+f)
+	}
+	return problems
+}
+
+// canonicalBedMismatch reports why bed must not be calibrated into reg, or "".
+//
+// The registry is calibrated to ONE bed: the one carrying every layer every
+// claim was measured against. Calibrating from any other bed replaces every
+// number with one a different cluster produced - silently, and in a diff that
+// looks exactly like a legitimate refresh.
+func canonicalBedMismatch(reg *Registry, bed string) string {
+	if reg.CanonicalBed == "" || reg.CanonicalBed == bed {
+		return ""
+	}
+	return fmt.Sprintf("the registry is calibrated to bed %q; refusing to overwrite it from bed %q (use --force to override)",
+		reg.CanonicalBed, bed)
+}
+
+// DroppedPin is a calibration pin a recalibration would remove.
+type DroppedPin struct {
+	Check string
+	Pin   string
+}
+
+// droppedPins returns every pin a recalibration would remove.
+//
+// Pins are taken from the source wholesale, so a bed that pins fewer things than
+// the registry records DROPS the difference rather than failing: the KWOK bed has
+// no policy layer and therefore no backstop image, so calibrating from it would
+// quietly delete that pin from every claim. The lint only requires that pins be
+// non-empty, so a dropped pin is not otherwise caught.
+func droppedPins(before, after *Registry) []DroppedPin {
+	var out []DroppedPin
+	for _, b := range before.Checks {
+		a, err := after.CheckByID(b.ID)
+		if err != nil {
+			continue
+		}
+		for _, k := range sortedKeys(b.CalibratedAgainst.Pins) {
+			if _, ok := a.CalibratedAgainst.Pins[k]; !ok {
+				out = append(out, DroppedPin{Check: b.ID, Pin: k})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Check != out[j].Check {
+			return out[i].Check < out[j].Check
+		}
+		return out[i].Pin < out[j].Pin
+	})
+	return out
+}
+
+// newLintFindings returns the findings present in after but not in before, as
+// "id: problem" strings.
+//
+// Only findings the write would INTRODUCE are refused: a registry that already
+// fails the lint is a separate problem, and blocking a refresh on it would mean
+// the numbers could never be brought up to date.
+func newLintFindings(before, after []LintResult) []string {
+	seen := make(map[string]bool, len(before))
+	for _, f := range before {
+		seen[f.ID+": "+f.Problem] = true
+	}
+	var out []string
+	for _, f := range after {
+		key := f.ID + ": " + f.Problem
+		if !seen[key] {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Marshal renders a registry as YAML.
 func Marshal(reg *Registry) ([]byte, error) {
 	raw, err := yaml.Marshal(reg)
@@ -355,8 +453,29 @@ func WriteCalibration(path string, reg *Registry) error {
 	if err != nil {
 		return fmt.Errorf("render registry %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, out, 0o644); err != nil {
-		return fmt.Errorf("write registry %s: %w", path, err)
+	// Write a sibling temp file and rename it into place. rename(2) is atomic
+	// within a filesystem, whereas a truncate-then-write that fails halfway
+	// leaves a half-written registry - and the registry is the trust anchor, so
+	// losing it loses every claim at once.
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".registry-*.yaml")
+	if err != nil {
+		return fmt.Errorf("create temp file for %s: %w", path, err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // a no-op once the rename succeeded
+	if _, err := tmp.Write(out); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write %s: %w", tmpName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmpName, err)
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return fmt.Errorf("chmod %s: %w", tmpName, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil
 }

@@ -4,6 +4,15 @@ Research brief R9 from `docs/ADVERSARIAL-REVIEW.md`. Answer, recommendation and
 surprises for each of the three hazards. Everything below marked (code) was read
 in this repo; everything marked (source) is cited.
 
+**Status (shipped on `adversarial-review-tranches-0-1`).** §1's four pieces and
+§3's evidence rule are implemented: the registry declares `canonical_bed: bed3`;
+`calibrate --write` refuses a write from any other bed, a pin the bed cannot
+supply, or a lint finding the write would introduce (`--force` overrides the
+first two, loudly); `WriteCalibration` writes a sibling temp file and renames it;
+and `Lint(reg, root)` now stats every evidence path that names a file. §2's
+version dispatch is **not** done — only its contract is written into the schema's
+description.
+
 ## 1. `calibrate --write` overwrites from whatever bed is named
 
 **What the code does (code).** `registry calibrate --name BED --write` requires
@@ -112,12 +121,15 @@ proof file that was renamed or deleted and go on reading as `verified`. That is
 the same failure mode the F9 CI work was about: a proof that does not run rots —
 and a proof that does not *exist* reads as verified.
 
-**Recommendation: adopt, one rule.** In `Lint`, split `evidence` on commas and
-require every entry to exist on disk. Two design notes: the field is already a
-comma-separated list of repo-relative paths (checked against
-`fidelity/registry.yaml`), and `Lint(reg)` currently takes no filesystem root, so
-this needs a root argument. It belongs in the lint and not the schema — a schema
-cannot stat files.
+**Shipped.** `Lint(reg, root)` takes the repo root (the CLI passes `--root`,
+default `.`) and flags every evidence path that does not exist. Two things the
+brief assumed turned out to be wrong, and the rule had to account for both: the
+list is separated by commas **or semicolons**, and an entry may be a COMMAND
+rather than a path — `policy-translations-agree-offline` cites
+`careenage policy test; internal/policy/policy_test.go`. So only entries with no
+whitespace are treated as paths; a command is what was run, not a file a reader
+can open, and it cannot rot the way a renamed file does. The rule lives in the
+lint and not the schema, because a schema cannot stat files.
 
 **Recommendation: ignore** the weaker case (a `verified-by-proxy` claim that
 *could* be direct-but-verified). That is a claim reading as weaker than it is;

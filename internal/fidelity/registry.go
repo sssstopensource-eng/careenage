@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -100,6 +101,11 @@ type Check struct {
 type Registry struct {
 	Version int     `yaml:"version" json:"version"`
 	Checks  []Check `yaml:"checks" json:"checks"`
+	// CanonicalBed names the ONE bed this registry is calibrated to. It is what
+	// makes `calibrate --write` refuse to overwrite the numbers from a bed that
+	// cannot produce them (the KWOK bed has no policy layer, so it cannot supply
+	// every pin); without it, which bed is canonical lives only in prose.
+	CanonicalBed string `yaml:"canonical_bed,omitempty" json:"canonical_bed,omitempty"`
 }
 
 // CheckByID returns one entry.
@@ -207,7 +213,13 @@ type LintResult struct {
 //
 // It is deliberately not a style check: every rule here exists because violating
 // it would let a claim read as stronger than it is.
-func Lint(reg *Registry) []LintResult {
+//
+// root is the directory the registry's evidence paths are relative to - the repo
+// root, for the registry careenage ships. It is needed because a claim cannot rot
+// the way an unrun proof does, but it CAN cite a proof that was renamed or
+// deleted and go on reading as verified, which is the same failure in a slower
+// form.
+func Lint(reg *Registry, root string) []LintResult {
 	var out []LintResult
 	seen := map[string]bool{}
 	for _, c := range reg.Checks {
@@ -253,6 +265,13 @@ func Lint(reg *Registry) []LintResult {
 		if c.Tag == TagVerified && len(c.CalibratedAgainst.Pins) == 0 {
 			add("tagged verified with no pins in its calibration")
 		}
+		// The evidence must still be there. A claim citing a proof that no
+		// longer exists is evidence of nothing.
+		for _, entry := range evidencePaths(c.Evidence) {
+			if _, err := os.Stat(filepath.Join(root, entry)); err != nil {
+				add(fmt.Sprintf("evidence %q does not exist", entry))
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ID != out[j].ID {
@@ -260,5 +279,25 @@ func Lint(reg *Registry) []LintResult {
 		}
 		return out[i].Problem < out[j].Problem
 	})
+	return out
+}
+
+// evidencePaths returns the entries of an evidence field that name a file.
+//
+// The field is a list separated by commas or semicolons, and an entry may be a
+// COMMAND rather than a path ("careenage policy test"): a command is what was
+// run, a path is what a reader can open. Only the paths are returned, so only
+// the paths are checked - a command cannot go stale the way a renamed file does,
+// and treating prose as a path would make the rule unusable.
+func evidencePaths(evidence string) []string {
+	var out []string
+	split := func(r rune) bool { return r == ',' || r == ';' }
+	for _, part := range strings.FieldsFunc(evidence, split) {
+		part = strings.TrimSpace(part)
+		if part == "" || strings.ContainsAny(part, " 	") {
+			continue
+		}
+		out = append(out, part)
+	}
 	return out
 }

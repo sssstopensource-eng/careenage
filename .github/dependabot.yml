@@ -1,0 +1,56 @@
+# Dependabot: what moves, and why one group matters more than the others.
+#
+# The `kubernetes` group is the one to read the PR for. Bumping k8s.io/* is a
+# SOURCE change that reaches internal/policy (internal/execx is imported by it),
+# which changes the backstop image digest, so every claim's calibration drifts
+# and `registry lint --name bed3` reports it for every check. A PR from this
+# group must therefore carry the recalibration sequence or it lands the registry
+# reading as verified against a bed that no longer produces those numbers:
+#
+#   1. rebuild ./careenage from the current source
+#   2. bring the policy bed up (`bed up --bed configs/policy-bed.yaml --name bed3`)
+#   3. `registry calibrate --name bed3 --write`  (writes atomically; it refuses a
+#      write from any bed but the canonical one, and refuses to drop a pin)
+#   4. commit fidelity/registry.yaml and re-run `bash test/integration/milestone3.sh`
+#
+# Nothing here recalibrates for you: the lint catches the drift, and whether a
+# claim is still verified stays a human decision. See
+# docs/research/R6-supply-chain.md for the reasoning and the gap (the calibration
+# check needs a cluster, so it runs in the nightly proofs, not on the PR).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # The Kubernetes release train moves in lockstep: one minor bump opens a PR
+      # per module, all requiring the same Go version. Grouped, it is one review.
+      # klog is excluded because it versions independently of the train.
+      kubernetes:
+        patterns:
+          - "k8s.io/*"
+          - "sigs.k8s.io/*"
+        exclude-patterns:
+          - "k8s.io/klog/v2"
+      golang-x:
+        patterns:
+          - "golang.org/x/*"
+      aws:
+        patterns:
+          - "github.com/aws/aws-sdk-go-v2*"
+    # `applies-to` defaults to version-updates, so security advisories still
+    # arrive as individual PRs. That is deliberate: a security bump should not be
+    # held up by an unrelated module in the same group.
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      # Every action ref in this repo is pinned by commit SHA, so an update is a
+      # digest change; one group keeps them from arriving one PR at a time.
+      actions:
+        patterns:
+          - "*"
