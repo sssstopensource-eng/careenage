@@ -71,20 +71,50 @@ func TestBuildConfigNodesZonesTaints(t *testing.T) {
 	}
 }
 
+// TestBuildConfigRegistryMirror pins what the nodes are told to use: the cache,
+// for the org's own host and for every upstream the cache holds.
+//
+// The two endpoint SHAPES differ on purpose and the difference is load-bearing.
+// containerd appends /v2 only to an endpoint whose path is empty, and the cache
+// stores each upstream under a host-named prefix, so an upstream mirror must
+// carry /v2/<host> or the node asks the cache for a path it does not serve.
 func TestBuildConfigRegistryMirror(t *testing.T) {
 	spec := substrate.Spec{
 		Name:           "bed1",
 		Nodes:          []substrate.Node{{Role: substrate.RoleControlPlane, Schedulable: true}},
 		RegistryMirror: &substrate.RegistryMirror{Host: "registry.acme.example"},
 	}
-	cfg := buildConfig(spec, "kindest/node:v1.37.0", "bed1-registry:5000")
-	if len(cfg.ContainerdConfigPatches) != 1 {
-		t.Fatalf("containerd patches = %d, want 1", len(cfg.ContainerdConfigPatches))
+	cfg := buildConfig(spec, "kindest/node:v1.37.0", "careenage-cache:5000")
+
+	joined := strings.Join(cfg.ContainerdConfigPatches, "\n")
+	if want := `registry.mirrors."registry.acme.example"`; !strings.Contains(joined, want) {
+		t.Errorf("no mirror for the org host; patches = %q", joined)
 	}
-	p := cfg.ContainerdConfigPatches[0]
-	if !strings.Contains(p, `registry.mirrors."registry.acme.example"`) ||
-		!strings.Contains(p, `endpoint = ["http://bed1-registry:5000"]`) {
-		t.Errorf("mirror patch = %q", p)
+	if want := `endpoint = ["http://careenage-cache:5000"]`; !strings.Contains(joined, want) {
+		t.Errorf("the org host must use the cache root, want %q in %q", want, joined)
+	}
+	for _, u := range cacheUpstreams() {
+		want := `endpoint = ["http://careenage-cache:5000/v2/` + u.Host + `"]`
+		if !strings.Contains(joined, want) {
+			t.Errorf("no host-prefixed mirror for %s, want %q", u.Host, want)
+		}
+		if !strings.Contains(joined, `registry.mirrors."`+u.Host+`"`) {
+			t.Errorf("no mirror section for %s", u.Host)
+		}
+	}
+}
+
+// TestBuildConfigWithoutMirrorTouchesNothing: a bed that does not ask for the
+// mirror must not have its containerd rewritten, so a bed can still be brought up
+// on a host where the cache is not wanted.
+func TestBuildConfigWithoutMirrorTouchesNothing(t *testing.T) {
+	spec := substrate.Spec{
+		Name:  "bed1",
+		Nodes: []substrate.Node{{Role: substrate.RoleControlPlane, Schedulable: true}},
+	}
+	cfg := buildConfig(spec, "kindest/node:v1.37.0", "")
+	if n := len(cfg.ContainerdConfigPatches); n != 0 {
+		t.Errorf("containerd patches = %d, want 0 without a mirror", n)
 	}
 }
 

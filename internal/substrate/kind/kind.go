@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -47,6 +48,10 @@ type Substrate struct {
 	// kubeconfigDir is where each bed's private kubeconfig is written. The bed
 	// lifecycle chooses it; it must never be ~/.kube.
 	kubeconfigDir string
+	// cacheDir holds the image cache's config and storage. It is a sibling of
+	// kubeconfigDir, and unlike a bed it OUTLIVES one: a cache that dies with
+	// the bed caches nothing.
+	cacheDir string
 }
 
 // New returns a kind substrate that writes per-bed kubeconfigs under dir.
@@ -54,6 +59,7 @@ func New(kubeconfigDir string) *Substrate {
 	return &Substrate{
 		provider:      cluster.NewProvider(),
 		kubeconfigDir: kubeconfigDir,
+		cacheDir:      filepath.Join(filepath.Dir(kubeconfigDir), "cache"),
 	}
 }
 
@@ -91,10 +97,10 @@ func (s *Substrate) Create(ctx context.Context, spec substrate.Spec) (substrate.
 		return substrate.Identity{}, fmt.Errorf("node image %q is minor %s, bed declares %s", image, want, spec.Minor)
 	}
 
-	mirrorEndpoint := ""
+	cacheNode := ""
 	if spec.RegistryMirror != nil && spec.RegistryMirror.Host != "" {
 		var err error
-		mirrorEndpoint, err = s.startRegistry(ctx, spec.Name)
+		cacheNode, _, err = s.startCache(ctx)
 		if err != nil {
 			return substrate.Identity{}, err
 		}
@@ -104,7 +110,7 @@ func (s *Substrate) Create(ctx context.Context, spec substrate.Spec) (substrate.
 	if err != nil {
 		return substrate.Identity{}, err
 	}
-	cfg := buildConfig(spec, image, mirrorEndpoint)
+	cfg := buildConfig(spec, image, cacheNode)
 	err = s.provider.Create(spec.Name,
 		cluster.CreateWithV1Alpha4Config(cfg),
 		cluster.CreateWithNodeImage(image),
@@ -131,8 +137,11 @@ func (s *Substrate) Destroy(ctx context.Context, name string) error {
 	if err := os.Remove(kcPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove kubeconfig %s: %w", kcPath, err)
 	}
-	// Best effort: the registry is a side container, not part of the cluster.
-	_, _ = execx.Command(ctx, "docker", "rm", "-f", registryContainer(name))
+	// Best effort: a legacy per-bed registry is a side container, not part of
+	// the cluster. The image CACHE is deliberately not removed here: it is
+	// scoped to the HOST and shared by every bed, so destroying one bed must not
+	// empty what the others pull from.
+	_, _ = execx.Command(ctx, "docker", "rm", "-f", name+"-registry")
 	return nil
 }
 
@@ -400,34 +409,16 @@ func nodeNames(ctx context.Context, cs kubernetes.Interface) ([]string, error) {
 	return out, nil
 }
 
-// startRegistry runs a local registry on the kind network and returns the
-// endpoint nodes should use for the production host.
-//
-// The network is ensured BEFORE the container starts, and that ordering is
-// load-bearing. kind creates its docker network when it creates a cluster, but
-// this registry has to be running first: the cluster's node config points every
-// containerd at it. On a host that has never run kind there is no such network
-// yet, so `docker run --network kind` fails with "network kind not found" - which
-// is what a fresh CI runner looks like, and why this went unnoticed for so long
-// (every developer's machine has an earlier kind cluster's network lying around,
-// so the proofs passed there and failed on the first run of the CI matrix).
-func (s *Substrate) startRegistry(ctx context.Context, bedName string) (string, error) {
-	if err := ensureDockerNetwork(ctx, kindNetwork); err != nil {
-		return "", err
-	}
-	container := registryContainer(bedName)
-	if _, err := execx.Command(ctx, "docker", "run", "-d", "--rm",
-		"--name", container,
-		"--network", kindNetwork,
-		"registry:2"); err != nil {
-		return "", fmt.Errorf("start registry mirror: %w", err)
-	}
-	return container + ":5000", nil
-}
-
-func registryContainer(bedName string) string { return bedName + "-registry" }
-
 // ensureDockerNetwork creates a docker network unless it is already there.
+//
+// The ordering this preserves is load-bearing. kind creates its docker network
+// when it creates a cluster, but the cache has to be running BEFORE the cluster:
+// the node config points every containerd at it. On a host that has never run
+// kind there is no such network yet, so `docker run --network kind` fails with
+// "network kind not found" - which is what a fresh CI runner looks like, and why
+// the same mistake went unnoticed for so long (every developer's machine has an
+// earlier kind cluster's network lying around, so the proofs passed there and
+// failed on the first run of the CI matrix).
 //
 // It creates a plain bridge network, which is what kind creates for its
 // clusters, so a network made here is the one kind reuses rather than a second
@@ -449,7 +440,7 @@ func ensureDockerNetwork(ctx context.Context, name string) error {
 }
 
 // buildConfig translates a neutral bed spec into a kind cluster config.
-func buildConfig(spec substrate.Spec, image, mirrorEndpoint string) *v1alpha4.Cluster {
+func buildConfig(spec substrate.Spec, image, cacheNode string) *v1alpha4.Cluster {
 	cfg := &v1alpha4.Cluster{
 		TypeMeta: v1alpha4.TypeMeta{
 			Kind:       "Cluster",
@@ -486,9 +477,17 @@ func buildConfig(spec substrate.Spec, image, mirrorEndpoint string) *v1alpha4.Cl
 		}
 		cfg.Nodes = append(cfg.Nodes, kn)
 	}
-	if mirrorEndpoint != "" && spec.RegistryMirror != nil {
+	if cacheNode != "" && spec.RegistryMirror != nil {
 		cfg.ContainerdConfigPatches = append(cfg.ContainerdConfigPatches,
-			containerdMirrorPatch(spec.RegistryMirror.Host, mirrorEndpoint))
+			containerdMirrorPatch(spec.RegistryMirror.Host, cacheNode))
+		// The upstreams the cache holds are mirrored too, so a node's pull for
+		// any of them is served from the cache instead of the third party. The
+		// host rides in the path because the cache stores each upstream under
+		// its own prefix.
+		for _, u := range cacheUpstreams() {
+			cfg.ContainerdConfigPatches = append(cfg.ContainerdConfigPatches,
+				containerdMirrorPatch(u.Host, cacheNode+"/v2/"+u.Host))
+		}
 	}
 	return cfg
 }
@@ -503,8 +502,14 @@ func taintsPatch(kind string, taints []substrate.Taint) string {
 	return b.String()
 }
 
-// containerdMirrorPatch points containerd at a local registry for the production
-// host, so values files naming that host apply unchanged.
+// containerdMirrorPatch points containerd at the cache for one registry host.
+//
+// The endpoint's path is load-bearing. containerd appends /v2 to an endpoint only
+// when that path is empty, and the cache stores every upstream under a host-named
+// prefix, so an upstream entry carries /v2/<host> while the org's own host (which
+// the cache serves from its root) carries nothing. Passing a bare host:5000 for
+// an upstream would ask the cache for a path it does not have. zot's own
+// containerd documentation prescribes this same /v2/<prefix> form.
 func containerdMirrorPatch(host, endpoint string) string {
 	return fmt.Sprintf(
 		"[plugins.\"io.containerd.grpc.v1.cri\".registry.mirrors.%q]\n  endpoint = [%q]\n",
