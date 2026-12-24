@@ -325,9 +325,14 @@ ENTRYPOINT ["/careenage-webhook"]
 // image, returning the image ID.
 //
 // The image is built here rather than pulled, because the backstop is careenage's
-// own code: a pinned upstream image cannot carry it. The returned ID is the
-// artifact's real digest, which the fidelity registry records so that a change
-// to the backstop invalidates the calibration.
+// own code: a pinned upstream image cannot carry it. The build is deterministic
+// in the ways that matter to a calibration - the binary is a function of the
+// source (-trimpath -buildvcs=false) and the copied file's mtime is pinned - so
+// the image's content digest is stable across builds of the same source.
+//
+// The returned value is the image ID, which is a digest of the image CONFIG and
+// so also carries the build timestamp. Do NOT record it as a calibration: use
+// fidelity.ImageDigest, which hashes the image's layers and is content-addressed.
 func BuildBackstopImage(ctx context.Context, sourceDir, tag string) (string, error) {
 	if sourceDir == "" {
 		return "", fmt.Errorf("no source directory to build the backstop from")

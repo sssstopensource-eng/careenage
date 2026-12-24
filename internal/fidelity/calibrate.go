@@ -171,22 +171,33 @@ func CRDInfosFromList(raw []byte) ([]CRDInfo, error) {
 	return out, nil
 }
 
-// ImageDigest resolves an image reference to a digest through the container
-// runtime. A locally built image has no repository digest, so its image ID is
-// used, which is a content hash of what was built.
+// ImageDigest resolves an image reference to a content-addressed digest.
+//
+// It hashes the image's filesystem LAYERS, not its ID. An image ID is a digest
+// of the image CONFIG, which includes the build timestamp, so a locally built
+// image gets a new ID on every build even when its bytes are identical - which
+// would make any calibration that records it unsatisfiable by a later build. The
+// layers are a function of the content alone, so the digest is stable across
+// builds of the same source and changes exactly when the content does. (The
+// built artifact's own mtimes must be pinned for the same reason; see
+// internal/policy.BuildBackstopImage.)
 func ImageDigest(ctx context.Context, image string) (string, error) {
 	if image == "" {
 		return "", fmt.Errorf("no image to resolve")
 	}
-	out, err := execx.Command(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image)
+	out, err := execx.Command(ctx, "docker", "image", "inspect", "--format", "{{json .RootFS.Layers}}", image)
 	if err != nil {
 		return "", fmt.Errorf("inspect image %s: %w", image, err)
 	}
-	id := strings.TrimSpace(string(out))
-	if id == "" {
-		return "", fmt.Errorf("image %s has no id", image)
+	var layers []string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &layers); err != nil {
+		return "", fmt.Errorf("parse image %s layers: %w", image, err)
 	}
-	return id, nil
+	if len(layers) == 0 {
+		return "", fmt.Errorf("image %s has no layers", image)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(layers, ",")))
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
 // Drift is one calibration value that no longer matches the source.
