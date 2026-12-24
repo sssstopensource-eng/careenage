@@ -72,7 +72,13 @@ cluster and strand state, and would have left the helm/kubectl calls made during
 45-minute timeout, `fail-fast: false`, logs uploaded as artifacts, on push and
 nightly at 06:17), and `adapters` (the shipped Action dogfooded through
 `uses: ./`). All four action refs are pinned by commit SHA with the tag in a
-comment. Caveat: the workflow has not run on GitHub yet — it needs a push.
+comment. Caveat: the workflow has not run on GitHub yet — it needs a push. (It
+has since, and its first run went red on a real hole it had nothing to do with:
+`TestBackstopImageIsDeterministic` compared image CONFIG IDs, which carry the
+build timestamp, so it passed locally where the second build reused a cached
+config and failed on the runner. Fixed by comparing `fidelity.ImageDigest`, the
+content-addressed value the calibration actually records; see the HANDOFF
+pitfall. The `gofmt` and `go mod tidy -diff` gates both passed on that run.)
 
 **F11 (found while doing F9): a reachable vulnerability, and an untidy module
 file.** `govulncheck` reported GO-2026-7051 (excessive CPU in IDNA processing)

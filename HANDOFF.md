@@ -488,6 +488,16 @@ Milestone 4:
   `execx.Guard.ReadOnly()` for a real context; do not reuse a bed guard for the
   capture. Its verb set is reads only, and reads of Secrets/pods/PDBs are refused
   whatever the verb.
+- **The image ID is not a determinism check, and it will pass one locally anyway.**
+  `docker image inspect --format {{.Id}}` is a digest of the image CONFIG, which
+  carries the build timestamp, so two builds of byte-identical content
+  legitimately have different IDs. A test comparing IDs passes on a laptop (the
+  second build reuses a cached config) and fails on a CI runner that gives each
+  build a fresh timestamp — which is how it was found. The calibration records
+  `fidelity.ImageDigest` (a hash of the layers); that is what a determinism test
+  must compare, and it is what the two image tests now do. Related: the Docker
+  daemon is not always running, in which case both tests SKIP, so a green
+  `go test ./...` is not evidence about the image at all.
 - **The registry is calibrated to the POLICY bed (`bed3`).** `registry lint
   --name bed3` (run by `milestone3.sh`) recomputes every claim's calibration
   against that bed, so a new claim must either match bed3's values or carry only
@@ -511,8 +521,8 @@ Milestone 4:
   the image COPYs and builds with `-buildvcs=false`, and
   `TestImageDigestIsContentAddressed` (builds `--no-cache` twice, requires the
   digest to agree while the IDs differ) plus `TestBackstopImageIsDeterministic`
-  (builds twice, requires the same ID, and asserts the binary carries no VCS
-  stamp) pin the behaviour.
+  (builds twice, requires the same CONTENT digest, and asserts the binary carries
+  no VCS stamp) pin the behaviour.
 
 Milestone 5:
 
