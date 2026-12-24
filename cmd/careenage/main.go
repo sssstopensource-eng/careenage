@@ -15,6 +15,7 @@ import (
 	"github.com/forrestthomas/careenage/internal/addons"
 	"github.com/forrestthomas/careenage/internal/bed"
 	"github.com/forrestthomas/careenage/internal/bedspec"
+	"github.com/forrestthomas/careenage/internal/ci"
 	"github.com/forrestthomas/careenage/internal/config"
 	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/execx"
@@ -55,6 +56,8 @@ func run(args []string) exitcode.Code {
 		err = runSnapshot(ctx, args[1:])
 	case "replay":
 		err = runReplay(ctx, args[1:])
+	case "ci":
+		err = runCI(args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return exitcode.Pass
@@ -666,6 +669,44 @@ func runReplayRun(ctx context.Context, common *commonFlags, pluginName, infraRep
 	return runErr
 }
 
+// runCI runs the CI adapter conformance check.
+//
+// careenage ships two CI adapters - a GitHub Action and a GitLab CI component.
+// They are not two implementations: they declare the same inputs and both invoke
+// the one shared body (ci/adapter.sh), so a careenage command means the same
+// thing on either runner. `conform` checks the real files against that contract,
+// so an adapter that grew logic of its own, dropped an input or stopped
+// delegating fails instead of drifting quietly.
+func runCI(args []string) error {
+	if len(args) == 0 {
+		return exitcode.Refusedf("ci needs a subcommand: conform")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("ci "+sub, flag.ContinueOnError)
+	dir := fs.String("dir", ".", "the repo root holding the adapters")
+	if err := fs.Parse(args[1:]); err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+	switch sub {
+	case "conform":
+		findings, err := ci.Conform(*dir)
+		if err != nil {
+			return err
+		}
+		for _, f := range findings {
+			fmt.Fprintln(os.Stderr, f.String())
+		}
+		if len(findings) > 0 {
+			return fmt.Errorf("ci conform: %d finding(s)", len(findings))
+		}
+		fmt.Printf("ci: the adapters conform (one shared body %s, %d shared inputs)\n",
+			ci.Entrypoint, len(ci.SharedInputs))
+		return nil
+	default:
+		return exitcode.Refusedf("unknown ci subcommand %q", sub)
+	}
+}
+
 // runTools installs the pinned external binaries careenage runs: gator and the
 // Kyverno CLI (offline policy tests) and Chainsaw (declarative assertions).
 // Each is verified against its SHA-256 pin before it is kept, and cached outside
@@ -837,7 +878,8 @@ Usage:
   careenage snapshot capture --config ORG --context CTX [--kubeconfig KC] [--out FILE]
   careenage snapshot drift   --config ORG --name NAME --manifest FILE [--allowlist FILE]
   careenage replay list
-  careenage replay run --config ORG --name NAME --infra REPO --from REF --to REF [--replay helm|terraform]
+  careenage replay run --config ORG --name NAME --infra REPO --from REF --to REF [--replay helm|terraform|topology]
+  careenage ci         conform [--dir DIR]
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)
