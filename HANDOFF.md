@@ -10,7 +10,7 @@ Kubernetes + AWS platform**: kind clusters + KWOK fake nodes + the floci AWS
 emulator, so platform guardrails can be proven locally and a platform change can
 be replayed before it reaches a real environment.
 
-- Repo root: `/Users/forrestthomas/Projects/mockenv`
+- Repo root: `/Users/forrestthomas/Projects/careenage`
 - Go module: `github.com/forrestthomas/careenage` (MIT)
 - Spec: `goal.md` (milestones, principles, settled decisions — do not reopen
   settled decisions without the maintainer)
