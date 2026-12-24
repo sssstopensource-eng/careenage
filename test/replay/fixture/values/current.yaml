@@ -1,0 +1,6 @@
+# The from-ref values. A replay's to-ref changes this file (or adds a new one) and
+# the change flows through the same chart.
+name: app
+replicaCount: 1
+greeting: hello
+image: registry.k8s.io/pause:3.9

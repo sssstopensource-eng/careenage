@@ -1,0 +1,6 @@
+# Defaults. A replay overrides these from the infra repo's values file, so a
+# change between two refs is a change to this file's values, not to the chart.
+name: app
+replicaCount: 1
+greeting: hello
+image: registry.k8s.io/pause:3.9

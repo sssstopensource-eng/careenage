@@ -1,0 +1,13 @@
+# A tiny application chart, used to prove the replay framework end to end.
+#
+# It is deliberately self-contained (one Deployment, one Service, one ConfigMap,
+# and a pause image that is always ready), so a replay's baseline and apply are
+# deterministic and need no network beyond the image pull. The replay code path is
+# the same one cert-manager or Gatekeeper would use; only the chart reference in
+# replay/helm.yaml differs.
+apiVersion: v2
+name: careenage-replay-app
+description: A tiny app used to prove the replay framework.
+type: application
+version: 0.1.0
+appVersion: "1"

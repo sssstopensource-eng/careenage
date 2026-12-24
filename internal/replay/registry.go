@@ -8,10 +8,12 @@ func For(name string) (Plugin, error) {
 	switch name {
 	case "helm":
 		return Helm{}, nil
+	case "terraform":
+		return Terraform{}, nil
 	default:
 		return nil, fmt.Errorf("unknown replay %q", name)
 	}
 }
 
 // Names lists the replays this build ships.
-func Names() []string { return []string{"helm"} }
+func Names() []string { return []string{"helm", "terraform"} }

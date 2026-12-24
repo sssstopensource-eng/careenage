@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/forrestthomas/careenage/internal/addons"
 	"github.com/forrestthomas/careenage/internal/bed"
@@ -19,7 +20,9 @@ import (
 	"github.com/forrestthomas/careenage/internal/execx"
 	"github.com/forrestthomas/careenage/internal/exitcode"
 	"github.com/forrestthomas/careenage/internal/fidelity"
+	"github.com/forrestthomas/careenage/internal/infra"
 	"github.com/forrestthomas/careenage/internal/policy"
+	"github.com/forrestthomas/careenage/internal/replay"
 	"github.com/forrestthomas/careenage/internal/snapshot"
 	"github.com/forrestthomas/careenage/internal/tools"
 )
@@ -50,6 +53,8 @@ func run(args []string) exitcode.Code {
 		err = runRegistry(ctx, args[1:])
 	case "snapshot":
 		err = runSnapshot(ctx, args[1:])
+	case "replay":
+		err = runReplay(ctx, args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return exitcode.Pass
@@ -556,6 +561,108 @@ func writeTemp(raw []byte) string {
 	return f.Name()
 }
 
+// runReplay runs a platform change from ref A to ref B over the same state and
+// reports whether anything broke or was recreated.
+//
+// `list` prints the replays this build ships. `run` materialises the two infra
+// refs read-only, then drives the replay plugin's fixed hooks
+// (baseline/apply/assertions) with probes through the apply and a bounded settle.
+// A break or recreation is exit 1; a run that saw nothing is RUN INVALID (2); an
+// unsafe Terraform ref is a refusal (4).
+func runReplay(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return exitcode.Refusedf("replay needs a subcommand: run or list")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("replay "+sub, flag.ContinueOnError)
+	common := registerCommon(fs)
+	pluginName := fs.String("replay", "helm", "the replay plugin: helm or terraform")
+	infraRepo := fs.String("infra", "", "path to the infra git repo (required for run)")
+	fromRef := fs.String("from", "", "the from-ref (the last deployed revision)")
+	toRef := fs.String("to", "", "the to-ref (the proposed revision)")
+	interval := fs.Duration("interval", 2*time.Second, "how often probes sample the state")
+	settle := fs.Duration("settle", 15*time.Second, "how long the state must be stable to be done")
+	timeout := fs.Duration("timeout", 5*time.Minute, "bound on the apply and the settle")
+	if err := fs.Parse(args[1:]); err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+
+	switch sub {
+	case "list":
+		for _, n := range replay.Names() {
+			fmt.Println(n)
+		}
+		return nil
+	case "run":
+		return runReplayRun(ctx, common, *pluginName, *infraRepo, *fromRef, *toRef, *interval, *settle, *timeout)
+	default:
+		return exitcode.Refusedf("unknown replay subcommand %q", sub)
+	}
+}
+
+func runReplayRun(ctx context.Context, common *commonFlags, pluginName, infraRepo, fromRef, toRef string, interval, settle, timeout time.Duration) error {
+	if infraRepo == "" {
+		return exitcode.Refusedf("--infra is required")
+	}
+	if fromRef == "" || toRef == "" {
+		return exitcode.Refusedf("--from and --to are required")
+	}
+	r, err := common.load()
+	if err != nil {
+		return err
+	}
+	plugin, err := replay.For(pluginName)
+	if err != nil {
+		return exitcode.Refusedf("%v", err)
+	}
+	b, err := bed.Load(ctx, bed.Config{Name: r.name, StateDir: r.state})
+	if err != nil {
+		return err
+	}
+
+	// Materialise both refs read-only; the caller's working tree is untouched.
+	fromDir, err := os.MkdirTemp("", "careenage-from-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(fromDir)
+	toDir, err := os.MkdirTemp("", "careenage-to-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(toDir)
+	if err := infra.Materialize(ctx, infraRepo, fromRef, filepath.Join(fromDir, "src")); err != nil {
+		return err
+	}
+	if err := infra.Materialize(ctx, infraRepo, toRef, filepath.Join(toDir, "src")); err != nil {
+		return err
+	}
+
+	env := replay.Env{
+		Guard:     b.Guard,
+		FromRef:   fromRef,
+		ToRef:     toRef,
+		FromDir:   filepath.Join(fromDir, "src"),
+		ToDir:     filepath.Join(toDir, "src"),
+		Namespace: bed.WorkloadNamespace,
+		Context:   "kind-" + r.name,
+		Log:       os.Stdout,
+	}
+	obs := replay.KubectlObserver{Guard: b.Guard, Namespace: bed.WorkloadNamespace}
+	res, runErr := replay.Run(ctx, plugin, env, replay.Options{
+		Observer: obs, Interval: interval, Settle: settle, Timeout: timeout, Log: os.Stdout,
+	})
+	if res != nil {
+		for _, d := range res.Diffs {
+			fmt.Println("  " + d.String())
+		}
+		if len(res.Diffs) == 0 {
+			fmt.Printf("replay %s: %s -> %s, no object changed (samples=%d)\n", plugin.Name(), fromRef, toRef, res.Samples)
+		}
+	}
+	return runErr
+}
+
 // runTools installs the pinned external binaries careenage runs: gator and the
 // Kyverno CLI (offline policy tests) and Chainsaw (declarative assertions).
 // Each is verified against its SHA-256 pin before it is kept, and cached outside
@@ -726,6 +833,8 @@ Usage:
   careenage registry lint [--name NAME] | show | calibrate --name NAME
   careenage snapshot capture --config ORG --context CTX [--kubeconfig KC] [--out FILE]
   careenage snapshot drift   --config ORG --name NAME --manifest FILE [--allowlist FILE]
+  careenage replay list
+  careenage replay run --config ORG --name NAME --infra REPO --from REF --to REF [--replay helm|terraform]
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)

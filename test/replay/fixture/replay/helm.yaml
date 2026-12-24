@@ -1,0 +1,12 @@
+# The reference replay's declaration, read from the infra repo at each ref.
+#
+# The chart is a local path inside the repo. An upstream chart (cert-manager,
+# Gatekeeper) is the same code path: replace "path" with
+#   repo: https://charts.jetstack.io
+#   name: cert-manager
+#   version: v1.15.0
+release: replay-app
+chart:
+  path: chart
+values:
+  - values/current.yaml
