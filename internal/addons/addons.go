@@ -39,6 +39,21 @@ type Installer interface {
 // Gatekeeper is the add-on name for the main policy engine.
 const Gatekeeper = "gatekeeper"
 
+// KWOK is the add-on name for the simulated-node controller. It is not an org
+// choice a bed author makes: a bed that declares simulated (kwok) nodes cannot
+// come up without it, so the bed lifecycle installs it automatically rather
+// than asking the author to remember a second declaration.
+const KWOK = "kwok"
+
+// KWOKChartVersion pins the controller's charts (kwok and stage-fast share a
+// version). The pin is recorded in the fidelity registry: the controller decides
+// what a simulated node reports, so a chart bump changes the topology a bed
+// reproduces and must invalidate the calibration.
+const KWOKChartVersion = "0.3.0"
+
+// kwokRepo is where the pinned charts are published.
+const kwokRepo = "https://kwok.sigs.k8s.io/charts/"
+
 // GatekeeperChartVersion pins the policy engine's chart. The pin is recorded in
 // the fidelity registry: a chart bump changes how a rule is evaluated, so it
 // must invalidate the calibration rather than pass silently.
@@ -64,6 +79,9 @@ func For(name string) (Installer, error) {
 	}
 	if name == Gatekeeper {
 		return gatekeeperInstaller{}, nil
+	}
+	if name == KWOK {
+		return kwokInstaller{}, nil
 	}
 	return nil, fmt.Errorf("unknown add-on %q", name)
 }
@@ -110,6 +128,44 @@ func (k kroInstaller) Install(ctx context.Context, env Env) error {
 	}
 	if _, err := env.Helm.Helm(ctx, args...); err != nil {
 		return fmt.Errorf("install kro: %w", err)
+	}
+	return nil
+}
+
+// kwokInstaller installs the KWOK controller and its stage policies. Together
+// they are what turns a bare Node object into a simulated node that stays Ready
+// and whose assigned pods report Running.
+//
+// It installs TWO charts, and the second is not optional: the controller alone
+// does nothing, because the "stages" are the rules that say how a simulated
+// node and pod behave. Installing the controller without them would produce a
+// bed whose fake nodes never became Ready - a topology that looks declared and
+// is not there.
+type kwokInstaller struct{}
+
+func (k kwokInstaller) Name() string { return KWOK }
+
+func (k kwokInstaller) Install(ctx context.Context, env Env) error {
+	// hostNetwork is required in kind: the controller's webhook and the node it
+	// runs on reach the API server through the host network on a kind node.
+	controller := []string{
+		"upgrade", "--install", "kwok", "kwok",
+		"--repo", kwokRepo, "--version", KWOKChartVersion,
+		"--namespace", env.Namespace, "--create-namespace",
+		"--wait", "--timeout", "5m",
+		"--set", "hostNetwork=true",
+	}
+	if _, err := env.Helm.Helm(ctx, controller...); err != nil {
+		return fmt.Errorf("install kwok controller: %w", err)
+	}
+	stages := []string{
+		"upgrade", "--install", "kwok-stage-fast", "stage-fast",
+		"--repo", kwokRepo, "--version", KWOKChartVersion,
+		"--namespace", env.Namespace,
+		"--wait", "--timeout", "5m",
+	}
+	if _, err := env.Helm.Helm(ctx, stages...); err != nil {
+		return fmt.Errorf("install kwok stage policies: %w", err)
 	}
 	return nil
 }

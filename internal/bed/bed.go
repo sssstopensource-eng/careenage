@@ -188,7 +188,16 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 	}
 
 	guard := execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID})
-	for _, a := range cfg.Addons {
+	// The add-ons to install, plus the simulated-node controller when the bed
+	// declares simulated nodes. The controller is not something the author
+	// lists: without it the declared topology would never come up, so the
+	// lifecycle adds it (deduped, so listing it too is harmless).
+	install := append([]Addon(nil), cfg.Addons...)
+	kwokNodes := cfg.Spec.NodesByRole(substrate.RoleKWOK)
+	if len(kwokNodes) > 0 && !hasAddon(install, addons.KWOK) {
+		install = append(install, Addon{Name: addons.KWOK})
+	}
+	for _, a := range install {
 		inst, err := addons.For(a.Name)
 		if err != nil {
 			return nil, err
@@ -201,6 +210,26 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 			Namespace:         SystemNamespace,
 			Helm:              guard,
 		}); err != nil {
+			return nil, err
+		}
+	}
+
+	// Materialise the declared simulated topology. The controller is up by now,
+	// so the Node objects this creates become Ready. Only once they exist is the
+	// bed's node set final, so the identity is re-read from the live API server
+	// and re-saved: the guard compares against the exact set, simulated nodes
+	// included.
+	if len(kwokNodes) > 0 {
+		if err := sub.AddNodes(ctx, cfg.Name, kwokNodes); err != nil {
+			return nil, err
+		}
+		final, err := sub.Identity(ctx, cfg.Name)
+		if err != nil {
+			return nil, err
+		}
+		identity.Nodes = final.Nodes
+		identity.Minor = final.Minor
+		if err := identity.Save(identityPath); err != nil {
 			return nil, err
 		}
 	}
@@ -377,6 +406,16 @@ func addonSecretName(credentials string) string {
 		credentials = deployerUser
 	}
 	return "careenage-iam-" + credentials
+}
+
+// hasAddon reports whether an add-on name is already in the list.
+func hasAddon(list []Addon, name string) bool {
+	for _, a := range list {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // writeCredsSecret writes a scoped user's access key into the cluster as a
