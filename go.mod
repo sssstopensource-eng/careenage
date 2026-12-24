@@ -8,7 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.3
 	github.com/hashicorp/hcl/v2 v2.26.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/zclconf/go-cty v1.19.0
+	github.com/zclconf/go-cty v1.20.1
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
