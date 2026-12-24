@@ -119,3 +119,41 @@ func TestMinorOfImage(t *testing.T) {
 		}
 	}
 }
+
+// TestVersionSkewHint pins the sentence appended to a failed `kind load`.
+//
+// The failure it explains ("unknown containerd config version: 4 (supported
+// versions: 2 and 3)") names neither kind nor a version, so without this the
+// cause - two kind installations of different versions - has to be rediscovered
+// from scratch. It is only a HINT: it never refuses, because a newer binary than
+// the library is fine.
+func TestVersionSkewHint(t *testing.T) {
+	if hint := versionSkewHint("v0.33.0", "v0.33.0"); hint != "" {
+		t.Errorf("matching versions are not a skew, got %q", hint)
+	}
+	if hint := versionSkewHint("", "v0.33.0"); hint != "" {
+		t.Errorf("an unreadable binary version must not be reported as a skew, got %q", hint)
+	}
+	if hint := versionSkewHint("v0.31.0", ""); hint != "" {
+		t.Errorf("with no module version there is nothing to compare, got %q", hint)
+	}
+	hint := versionSkewHint("v0.31.0", "v0.33.0")
+	for _, want := range []string{"v0.31.0", "v0.33.0"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("the hint must name %s, got %q", want, hint)
+		}
+	}
+}
+
+// TestModuleKindVersionComesFromTheBuild: the version careenage compares the PATH
+// binary against must be read from the build, not written down, or it can drift
+// from go.mod - which is the very class of bug the hint exists to expose.
+func TestModuleKindVersionComesFromTheBuild(t *testing.T) {
+	got := moduleKindVersion()
+	if got == "" {
+		t.Fatal("moduleKindVersion() found no sigs.k8s.io/kind in the build info")
+	}
+	if !strings.HasPrefix(got, "v") {
+		t.Errorf("moduleKindVersion() = %q, want a version like v0.33.0", got)
+	}
+}

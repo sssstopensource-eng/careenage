@@ -133,8 +133,9 @@ against real and tampered bundles, not executed on a cluster here.
 F9's matrix could not run until the branch was pushed, so its first run was also
 the first time all seven proofs and the `adapters` job ran anywhere but a laptop.
 `verify` went green — which is what caught the image-ID determinism bug recorded
-above. The matrix then found three problems, and the two that are understood are
-in the substrate and the runner setup, not in any proof's logic.
+above. The matrix then found three problems. All three are fixed; the last two
+turned out to be one root cause, and between them they are the best argument for
+running the proofs somewhere other than a laptop.
 
 Run: `51654608749`, on the branch. The split is what identified the first one:
 **proofs 6 and 7 passed**, and those are exactly the beds that declare
@@ -149,20 +150,29 @@ Run: `51654608749`, on the branch. The split is what identified the first one:
   work on a host where some earlier kind cluster had already left that network
   behind: every developer's machine, and never a fresh runner. Fixed by ensuring
   the network first (`ensureDockerNetwork`), with a unit test that exercises both
-  branches on a name of its own. This is the bug the matrix earned its keep
-  finding: it would have hit any adopter's first run on a clean machine.
-- **B — OPEN. `kind load docker-image` fails on the runner**: `ERROR: unknown
-  containerd config version: 4 (supported versions: 2 and 3)` — proof 3, after
-  its bed came up and the offline differential had passed (reference 13/13,
-  gator 28/28, kyverno 13/13). That is a version skew between the kind binary the
-  runner installs and the node image the bed pins (`kindest/node:v1.37.0`), so it
-  belongs to the runner's kind install, not to the proof. Not yet diagnosed
-  further: it needs a run with a pinned kind version to confirm.
-- **C — OPEN. Proof 4's drift check found a difference**: `drift: bed matches the
-  manifest (exit 1, wanted 0)`, and the same for the allowlisted case. Its bed came
-  up (so A is not the cause) and milestone 4's stand-in cluster is built to match
-  by construction, so the difference is real and unexplained. This is the one
-  failure still not understood.
+  branches on a name of its own. Confirmed on the runner: the `adapters` job now
+  brings the bed up and tears it down green.
+- **B — FIXED. `kind load docker-image` failed on the runner**: `unknown containerd
+  config version: 4 (supported versions: 2 and 3)` — proof 3, after its bed came up
+  and the offline differential had passed (reference 13/13, gator 28/28, kyverno
+  13/13). Root cause: **two installations of kind, of different versions.** The
+  cluster is created through the kind LIBRARY (this module compiles `sigs.k8s.io/kind`
+  v0.33.0 in) while the image is loaded by the `kind` BINARY on PATH — which the
+  runner's action defaulted to v0.31.0. An old binary cannot load into a node image
+  a newer one created, and its error names neither kind nor a version. Fixed by
+  pinning the action to v0.33.0 and by making the failure say so: `LoadImage` now
+  appends the skew to the error, with the module version read from the build info
+  rather than written down. Reproduced locally with v0.31.0 on PATH — the identical
+  error, and with the hint appended.
+- **C — FIXED. Proof 4's drift check found a difference**: `drift: bed matches the
+  manifest (exit 1, wanted 0)`, and `kubernetes-minor kubernetes: manifest "1.35",
+  live "1.37"`. The manifest is captured from a stand-in cluster created with a
+  bare `kind create`, so it took the kind BINARY's default node image — v1.35 under
+  the runner's old binary — while the bed's nodes come from the kind LIBRARY's
+  default, v1.37. The manifest recorded a minor behind the bed, so drift failed for
+  a reason that had nothing to do with drift. Fixed by pinning the stand-in's image
+  to the live bed's own Kubernetes version (derived, not hardcoded) and by bringing
+  the bed up before the stand-in exists.
 
 **Consequential fix:** the `proofs` job had no condition, so it gated every pull
 request — the opposite of what this file's header has always said ("too slow to

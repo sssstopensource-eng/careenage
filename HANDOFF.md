@@ -367,6 +367,13 @@ test/integration/milestone7.sh   # both CI adapters conform to one shared body;
   cap is what limits concurrent beds: one bed is comfortable, two is not always.
 - Tools: `go` (1.24+), `kind`, `kubectl`, `helm`, `aws`, `git`, `jq`, `ruby`,
   `gitleaks`, `glab`.
+- **`kind` must be the version `go.mod` builds against** (`sigs.k8s.io/kind`,
+  v0.33.0 at the time of writing). A bed's cluster is created through kind as a
+  LIBRARY, while `kind load docker-image` runs the BINARY on PATH; an older binary
+  cannot load an image into a node image a newer library created, and it fails
+  with `unknown containerd config version: 4 (supported versions: 2 and 3)`. The
+  error now names the version difference. CI pins the action to match; locally,
+  `kind version` should.
 - **The KWOK bed needs network access to pull two charts** (`kwok` and
   `stage-fast` from `https://kwok.sigs.k8s.io/charts/`) and the KWOK controller
   image. A bed that declares simulated nodes installs them; a bed that does not
@@ -651,6 +658,22 @@ Post-v1 (the registry's own lifecycle):
 - **An evidence entry may be a command, not only a path.** The field is split on
   commas or semicolons, and an entry containing whitespace ("careenage policy
   test") is left alone — it is what was run, not a file a reader can open.
+
+Post-v1 (the CI matrix's first runs):
+
+- **Two kind installations, one project.** A bed's cluster is created through the
+  kind LIBRARY (compiled in from `go.mod`), but `kind load docker-image` and
+  `milestone4.sh`'s stand-in cluster use the kind BINARY on PATH. When they differ
+  the failure is a long way from its cause: an old binary cannot load an image into
+  the node image a newer library chose (`unknown containerd config version: 4`),
+  and it defaults the stand-in to an older Kubernetes minor, which surfaced as a
+  *drift* failure in milestone 4 explained only by `manifest "1.35", live "1.37"`.
+  Pin the binary to `go.mod`'s version, and where a proof needs a node image,
+  derive it from the live bed instead of from a default.
+- **The proofs do not gate pull requests, by design.** `ci.yml`'s `proofs` job
+  carries `if: github.event_name != 'pull_request'`; they run on pushes to main,
+  nightly, and on demand. A PR is gated by `verify` (cluster-free, no bed) and
+  `adapters` (the shipped Action, which does bring a bed up).
 
 Known warts (small, not yet fixed):
 

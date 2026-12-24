@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -143,9 +144,72 @@ func (s *Substrate) Destroy(ctx context.Context, name string) error {
 // registry that does not have it.
 func (s *Substrate) LoadImage(ctx context.Context, name, image string) error {
 	if _, err := execx.Command(ctx, "kind", "load", "docker-image", "--name", name, image); err != nil {
-		return fmt.Errorf("kind load docker-image %s into %s: %w", image, name, err)
+		return fmt.Errorf("kind load docker-image %s into %s: %w%s", image, name, err, kindVersionSkew(ctx))
 	}
 	return nil
+}
+
+// kindVersionSkew explains, when it can, why a `kind load` failed: the binary on
+// PATH is not the version careenage built against.
+//
+// The asymmetry that makes this worth saying out loud: the cluster is created
+// through the kind LIBRARY (Go builds that dependency in), while the image is
+// loaded by whatever `kind` binary is on PATH. When the binary is older than the
+// node image the library chose, the load fails with the unhelpful "unknown
+// containerd config version: 4 (supported versions: 2 and 3)" - which says
+// nothing about the actual cause, a version mismatch between two installations of
+// the same tool.
+func kindVersionSkew(ctx context.Context) string {
+	hint := versionSkewHint(binaryKindVersion(ctx), moduleKindVersion())
+	if hint == "" {
+		return ""
+	}
+	return " (" + hint + ")"
+}
+
+// versionSkewHint is the pure part of kindVersionSkew, so the wording can be
+// tested without a kind binary on PATH.
+func versionSkewHint(binaryVersion, moduleVersion string) string {
+	binaryVersion = strings.TrimSpace(binaryVersion)
+	moduleVersion = strings.TrimSpace(moduleVersion)
+	if binaryVersion == "" || moduleVersion == "" || binaryVersion == moduleVersion {
+		return ""
+	}
+	return fmt.Sprintf("the kind on PATH is %s but careenage was built against %s; "+
+		"`kind load` inspects the node's containerd, so an older binary cannot load "+
+		"into a node image a newer one created", binaryVersion, moduleVersion)
+}
+
+// moduleKindVersion is the sigs.k8s.io/kind version careenage was built against,
+// read from the build info rather than written down here, so it cannot drift from
+// go.mod.
+func moduleKindVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == "sigs.k8s.io/kind" {
+			return dep.Version
+		}
+	}
+	return ""
+}
+
+// binaryKindVersion reads the version of the `kind` binary on PATH, or "" when it
+// cannot be read (a missing binary is a different failure, reported by the
+// command that needed it).
+func binaryKindVersion(ctx context.Context) string {
+	out, err := execx.Command(ctx, "kind", "version")
+	if err != nil {
+		return ""
+	}
+	// "kind v0.33.0 go1.27.0 darwin/amd64"
+	fields := strings.Fields(string(out))
+	if len(fields) < 2 {
+		return ""
+	}
+	return fields[1]
 }
 
 // AddNodes materialises simulated (KWOK) nodes inside an existing cluster.

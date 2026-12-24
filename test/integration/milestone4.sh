@@ -62,8 +62,25 @@ expect_exit() {
 echo "== build =="
 go build -o careenage ./cmd/careenage
 
+echo "== bed up (kind + floci + ACK + kro) =="
+./careenage bed up --config "$ORG" --bed "$BED" --name "$NAME"
+
 echo "== stand-in cluster: the 'real environment' the snapshot is read from =="
-kind create cluster --name "$STANDIN" --kubeconfig "$KC_STANDIN" >/dev/null 2>&1
+# The stand-in must serve the same Kubernetes minor as the bed: the manifest
+# records the minor and drift compares it. So pin its node image from the LIVE
+# bed. The bed's nodes come from the kind LIBRARY's default image
+# (internal/substrate uses kind's own defaults.Image), while a bare `kind create`
+# picks the default of whichever kind BINARY is on PATH - two installations of the
+# same tool. On a CI runner they were a minor apart, so the captured manifest said
+# 1.35 against a 1.37 bed and this proof went red for a reason that had nothing to
+# do with drift.
+BED_K8S="$(./careenage kubectl --config "$ORG" --name "$NAME" -- get node -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')"
+if [ -z "$BED_K8S" ]; then
+  echo "  FAIL: could not read the bed's Kubernetes version, so the stand-in cannot be pinned to it" >&2
+  fail=1
+fi
+kind create cluster --name "$STANDIN" --kubeconfig "$KC_STANDIN" \
+  --image "kindest/node:${BED_K8S}" >/dev/null 2>&1
 
 # An org config whose ONLY read-only context is the stand-in. Everything else is
 # the shipped example, so the allowlist is what admits the capture and nothing else.
@@ -76,9 +93,6 @@ echo "== negative control: a context NOT on the allowlist is refused =="
 expect_exit 4 "capture refuses a non-allowlisted context" -- \
   ./careenage snapshot capture --config "$ORG_STANDIN" --context kind-not-allowed \
   --kubeconfig "$KC_STANDIN" --out "$work/discard.yaml"
-
-echo "== bed up (kind + floci + ACK + kro) =="
-./careenage bed up --config "$ORG" --bed "$BED" --name "$NAME"
 
 echo "== mirror the bed's CRD surface into the stand-in =="
 # The stand-in stands in for a real environment that serves the SAME CRDs. Copy

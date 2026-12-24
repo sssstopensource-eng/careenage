@@ -106,8 +106,15 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: install kind
+        # Pinned to the version go.mod builds against. It matters: the cluster is
+        # created through the kind LIBRARY (that dependency is compiled in) while
+        # `kind load docker-image` uses this BINARY, so an older binary cannot load
+        # an image into the node image the library chose. The default ("latest")
+        # installed v0.31.0 and the proofs went red with kind's unhelpful "unknown
+        # containerd config version: 4".
         uses: helm/kind-action@0b5c88445f37b7e12a2ce1ecca7805b9046a74db # v1
         with:
+          version: v0.33.0
           install_only: true
       - name: what this runner has
         # Docker is required by every proof, so this step fails if it is absent.
@@ -146,8 +153,15 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: install kind
+        # Pinned to the version go.mod builds against. It matters: the cluster is
+        # created through the kind LIBRARY (that dependency is compiled in) while
+        # `kind load docker-image` uses this BINARY, so an older binary cannot load
+        # an image into the node image the library chose. The default ("latest")
+        # installed v0.31.0 and the proofs went red with kind's unhelpful "unknown
+        # containerd config version: 4".
         uses: helm/kind-action@0b5c88445f37b7e12a2ce1ecca7805b9046a74db # v1
         with:
+          version: v0.33.0
           install_only: true
       # The shared body builds the CLI from this tree, so the Action exercises the
       # source it checked out rather than a binary left behind in the workspace.
