@@ -338,7 +338,19 @@ func nodeNames(ctx context.Context, cs kubernetes.Interface) ([]string, error) {
 
 // startRegistry runs a local registry on the kind network and returns the
 // endpoint nodes should use for the production host.
+//
+// The network is ensured BEFORE the container starts, and that ordering is
+// load-bearing. kind creates its docker network when it creates a cluster, but
+// this registry has to be running first: the cluster's node config points every
+// containerd at it. On a host that has never run kind there is no such network
+// yet, so `docker run --network kind` fails with "network kind not found" - which
+// is what a fresh CI runner looks like, and why this went unnoticed for so long
+// (every developer's machine has an earlier kind cluster's network lying around,
+// so the proofs passed there and failed on the first run of the CI matrix).
 func (s *Substrate) startRegistry(ctx context.Context, bedName string) (string, error) {
+	if err := ensureDockerNetwork(ctx, kindNetwork); err != nil {
+		return "", err
+	}
 	container := registryContainer(bedName)
 	if _, err := execx.Command(ctx, "docker", "run", "-d", "--rm",
 		"--name", container,
@@ -350,6 +362,27 @@ func (s *Substrate) startRegistry(ctx context.Context, bedName string) (string, 
 }
 
 func registryContainer(bedName string) string { return bedName + "-registry" }
+
+// ensureDockerNetwork creates a docker network unless it is already there.
+//
+// It creates a plain bridge network, which is what kind creates for its
+// clusters, so a network made here is the one kind reuses rather than a second
+// one beside it. Two beds coming up at once can race, so "already exists" is a
+// success: the loser re-inspects and finds the winner's network.
+func ensureDockerNetwork(ctx context.Context, name string) error {
+	if _, err := execx.Command(ctx, "docker", "network", "inspect", name); err == nil {
+		return nil
+	}
+	if _, err := execx.Command(ctx, "docker", "network", "create", name); err != nil {
+		// A concurrent create is not a failure: whoever won the race, the
+		// network is there, and that is all this function promises.
+		if _, inspectErr := execx.Command(ctx, "docker", "network", "inspect", name); inspectErr == nil {
+			return nil
+		}
+		return fmt.Errorf("create the %q docker network: %w", name, err)
+	}
+	return nil
+}
 
 // buildConfig translates a neutral bed spec into a kind cluster config.
 func buildConfig(spec substrate.Spec, image, mirrorEndpoint string) *v1alpha4.Cluster {

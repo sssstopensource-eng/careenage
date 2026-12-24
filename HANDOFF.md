@@ -423,6 +423,16 @@ Milestones 1-2:
   answering.** `bed up` can fail at IAM provisioning with a `Post ...: EOF` right
   after the banner appears; it is a race, so retry. (A bounded retry around IAM
   provisioning would be a real robustness fix if it recurs.)
+- **The `kind` Docker network must exist BEFORE a bed's registry mirror attaches
+  to it.** kind creates that network when it creates a *cluster*, but
+  `startRegistry` has to run first (the nodes' containerd is pointed at the
+  mirror in the cluster config), so on a machine that has never run kind
+  `docker run --network kind` fails with `network kind not found` — which is
+  exactly a fresh CI runner, and never a dev machine, where an earlier cluster has
+  left the network behind. `startRegistry` now ensures it
+  (`ensureDockerNetwork`) first. The general lesson matters more than the bug: a
+  proof that passes locally can still be unrunnable on a clean host, which is why
+  the CI matrix is worth its runtime.
 
 Milestone 3:
 

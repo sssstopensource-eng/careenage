@@ -1,11 +1,44 @@
 package kind
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/forrestthomas/careenage/internal/execx"
 	"github.com/forrestthomas/careenage/internal/substrate"
 )
+
+// TestEnsureDockerNetworkIsIdempotent pins both branches of the fix for the
+// first CI failure the proofs matrix found: a bed with a registry mirror must
+// come up on a host that has NEVER run kind (a fresh runner, where the kind
+// network does not exist yet) as well as on one that has (every dev machine).
+//
+// It uses a network name of its own, so it never touches the real `kind` network
+// that a running cluster may be attached to.
+func TestEnsureDockerNetworkIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	if _, err := execx.Command(ctx, "docker", "version", "--format", "{{.Server.Version}}"); err != nil {
+		t.Skip("docker is not available")
+	}
+	name := "careenage-test-network"
+	t.Cleanup(func() { _, _ = execx.Command(ctx, "docker", "network", "rm", name) })
+	// Start from a known state: it must not be there.
+	_, _ = execx.Command(ctx, "docker", "network", "rm", name)
+
+	// The create branch: nothing to attach to yet.
+	if err := ensureDockerNetwork(ctx, name); err != nil {
+		t.Fatalf("ensure on a missing network: %v", err)
+	}
+	// The already-exists branch. Without it the second call would fail on the
+	// network the first call just made.
+	if err := ensureDockerNetwork(ctx, name); err != nil {
+		t.Fatalf("ensure on an existing network: %v", err)
+	}
+	if _, err := execx.Command(ctx, "docker", "network", "inspect", name); err != nil {
+		t.Fatalf("the network is not there after ensure: %v", err)
+	}
+}
 
 func TestBuildConfigNodesZonesTaints(t *testing.T) {
 	spec := substrate.Spec{
