@@ -116,7 +116,9 @@ is still open — it needs a decision about cluster time on PRs, not code.
 **content-addressed digest**: `fidelity.ImageDigest` hashes the image's
 `RootFS.Layers` (deliberately not the image ID, which carries the build
 timestamp), and the same digest appears as `backstop_image` in every calibrated
-claim. The image is built locally, per bed, and never pushed to a registry. The
+claim — recorded, not linted, because the image is built locally and its digest is
+reproducible only on the machine that built it (see `observed_pins` in
+`fidelity/registry.yaml`). The image is built locally, per bed, and never pushed to a registry. The
 repo publishes no release artifacts at all: no goreleaser, no image publish, no
 workflow that signs anything, and the README says "Not ready for adoption yet."
 

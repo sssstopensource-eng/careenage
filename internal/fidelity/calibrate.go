@@ -248,6 +248,12 @@ func CheckCalibration(ctx context.Context, reg *Registry, s Source) ([]Drift, er
 			out = append(out, Drift{c.ID, "emulator", cal.Emulator, digest})
 		}
 		for _, k := range sortedKeys(cal.Pins) {
+			if reg.IsObservedPin(k) {
+				// Recorded for the record, not calibrated: see
+				// Registry.ObservedPins. Comparing it would report drift that
+				// says nothing about the bed.
+				continue
+			}
 			if live := pins[k]; live != cal.Pins[k] {
 				out = append(out, Drift{c.ID, "pins/" + k, cal.Pins[k], live})
 			}

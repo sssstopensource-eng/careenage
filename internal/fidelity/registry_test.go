@@ -248,6 +248,54 @@ func TestCheckCalibrationDetectsDrift(t *testing.T) {
 	}
 }
 
+// TestObservedPinsAreRecordedNotCalibrated pins the one exception to the drift
+// control. A pin whose value is a function of the machine that recorded it cannot
+// be a calibration value: the backstop image is built locally and its digest
+// depends on the builder, so linting it reported drift on every machine but the
+// one that recorded it - and on every source change, since a rebuilt image is a
+// new digest. Drift like that teaches a reader to ignore drift.
+func TestObservedPinsAreRecordedNotCalibrated(t *testing.T) {
+	check := goodCheck()
+	check.CalibratedAgainst.Pins["backstop_image"] = "sha256:recorded"
+	reg := &Registry{Version: 1, Checks: []Check{check}, ObservedPins: []string{"backstop_image"}}
+	ctx := context.Background()
+
+	// Built elsewhere: a different digest, and not a word about the bed.
+	other := goodSource()
+	other.pins = map[string]string{"gator": "v3.24.0", "backstop_image": "sha256:built-elsewhere"}
+	if drifts, err := CheckCalibration(ctx, reg, other); err != nil {
+		t.Fatalf("check calibration: %v", err)
+	} else if len(drifts) != 0 {
+		t.Errorf("an observed pin must not be calibrated, got %v", drifts)
+	}
+
+	// A bed that cannot supply it at all is not drift either.
+	absent := goodSource()
+	absent.pins = map[string]string{"gator": "v3.24.0"}
+	if drifts, err := CheckCalibration(ctx, reg, absent); err != nil {
+		t.Fatalf("check calibration: %v", err)
+	} else if len(drifts) != 0 {
+		t.Errorf("an absent observed pin must not read as drift, got %v", drifts)
+	}
+
+	// Every other pin in the same map is still held to its recorded value.
+	bumped := goodSource()
+	bumped.pins = map[string]string{"gator": "v3.25.0", "backstop_image": "sha256:built-elsewhere"}
+	drifts, err := CheckCalibration(ctx, reg, bumped)
+	if err != nil {
+		t.Fatalf("check calibration: %v", err)
+	}
+	found := false
+	for _, d := range drifts {
+		if d.Field == "pins/gator" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a calibrated pin beside an observed one must still be checked, got %v", drifts)
+	}
+}
+
 // TestWriteCalibrationPreservesTheReasoning: the calibration values are
 // machine-managed, but the comments are what a person wrote to explain them. A
 // refresh must not delete them.

@@ -450,20 +450,23 @@ Milestones 1-2:
 
 Milestone 3:
 
-- **A source change to the policy layer invalidates the registry calibration.**
-  The backstop image digest is a calibration pin, and Go compiles the whole
-  `internal/policy` package into that image, so touching ANY file that reaches it
-  (including `internal/execx`, which the policy package imports) changes the image
-  ID and `registry lint --name BED` then reports drift for every check. Expected
-  sequence after such a change: **rebuild `./careenage` from the current source**,
-  bring a bed up, `careenage registry calibrate --name BED --write`, commit the
-  recalibrated registry, then re-run `milestone3.sh`. Both steps matter: a stale
-  `./careenage` records values from the old code, and (before the fix below) the
-  image ID changed on every build, so the recalibrated pin could never hold. The
-  image digest is now content-addressed (`fidelity.ImageDigest` hashes the image's
-  layers, not its time-stamped ID) and the backstop build is deterministic
-  (mtimes pinned, `-buildvcs=false`), so the recalibrated pin does hold for a
-  later build.
+- **A source change reaches the backstop image, which is why its digest is
+  OBSERVED, not calibrated.** Go compiles the whole `internal/policy` package into
+  the backstop image, so touching ANY file that reaches it (including
+  `internal/execx`, which the policy package imports) changes the image digest —
+  and that used to invalidate every claim in the registry, because the digest was a
+  calibration pin. It cannot be one: the image is built locally, so its digest is a
+  function of the builder (Docker version, layer digests) and can never agree on
+  any machine but the one that recorded it. It is now listed under `observed_pins`
+  in `fidelity/registry.yaml`: recorded, refreshed by `calibrate --write`, and not
+  compared by `registry lint`. What that pin was trying to assert — that the build
+  is deterministic and content-addressed — is asserted by
+  `TestBackstopImageIsDeterministic`, which runs wherever the code runs
+  (`fidelity.ImageDigest` hashes the image's layers, not its time-stamped ID, and
+  the build pins mtimes and passes `-buildvcs=false`). So a source change costs a
+  unit test rather than a recalibration. Expect the registry's recorded digest to
+  be refreshed the next time someone runs `calibrate --write`; nothing fails until
+  then.
 - **Chainsaw resolves its client from `$KUBECONFIG` / `~/.kube/config`, NOT from
   `--cluster`.** `--cluster name=path:context` registers a cluster NAME; it does
   not supply the configuration. Since every child is scrubbed of `KUBE*`, chainsaw
@@ -629,7 +632,8 @@ Milestone 6:
   does mean a recalibration is a wider diff than the value that prompted it, and
   a deliberately minimal pin set does not survive one. Claims still calibrate
   against the POLICY bed (`bed3`), whose `registry lint --name bed3` (run by
-  `milestone3.sh`) checks them all.
+  `milestone3.sh`) checks them all — except the observed pin, which is recorded and
+  not compared.
 
 Milestone 7:
 

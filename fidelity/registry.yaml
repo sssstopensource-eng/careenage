@@ -21,6 +21,18 @@ version: 1
 # carries every layer every claim was measured against, and a bed without the
 # policy layer (the KWOK bed) cannot even supply the backstop image pin.
 canonical_bed: bed3
+# Pins that are recorded but NOT calibrated, because their value is a function of
+# the machine that produced it rather than of anything the bed serves. The
+# backstop image is built locally, so its digest depends on the builder (Docker
+# version, layer digests) and can never agree across machines: linting it reported
+# drift on every machine but the one that recorded it, and on every source change
+# too, since a rebuilt image is a new digest - drift that said nothing about the
+# bed. The value stays recorded (and `calibrate --write` still refreshes it) for
+# the record; the lint skips it. What matters about it, that the build is
+# deterministic and content-addressed, is asserted by
+# TestBackstopImageIsDeterministic, which runs wherever the code runs.
+observed_pins:
+  - backstop_image
 checks:
     - id: bed-run-identity
       claim: A bed carries a run identity that a real cluster cannot hold, so a run cannot be repointed at one.

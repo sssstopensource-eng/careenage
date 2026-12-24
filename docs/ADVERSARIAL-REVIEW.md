@@ -211,6 +211,19 @@ gate every pull request on"). It now carries
 `if: github.event_name != 'pull_request'`, so the code matches the rule, and a PR
 is not held red by proof failures that predate it.
 
+**And what the backstop pin was really saying.** Proof 3 was red for a second
+reason: the registry's `backstop_image` calibration pin, which any rebuild
+invalidates. That digest cannot be a calibration value — it is a digest of an image
+built on whichever machine did the calibrating, so it could only ever agree with
+itself, and a rebuild (every source change reaches `internal/policy`) made it
+disagree with everyone. It is now listed under `observed_pins` in
+`fidelity/registry.yaml`: recorded, refreshed by `calibrate --write`, no longer
+compared by `registry lint`. The assertion it was reaching for — that the build is
+deterministic and content-addressed — is already pinned by
+`TestBackstopImageIsDeterministic`, which runs wherever the code runs. Drift that
+says nothing about the bed is worse than no drift: it teaches a reader to ignore
+the lint that does.
+
 ## Verdict
 
 The concept is sound and unusually well defended: the exit-code contract, the
@@ -508,9 +521,11 @@ Tasks:
    bumps, and state how a k8s.io minor bump invalidates registry calibration
    (see M3 pitfall) so a bot bump never lands un-recalibrated — that interplay
    is the interesting part; document it.
-3. Signing: cosign for the backstop image (the registry already pins its
-   content-addressed digest — signing adds an identity, not more integrity;
-   recommend for or against with reasons) and signing/sbom for release binaries
+3. Signing: cosign for the backstop image (the registry already records its
+   content-addressed digest — recorded, not linted, since a locally built image's
+   digest is only reproducible on the machine that built it; signing adds an
+   identity, not more integrity; recommend for or against with reasons) and
+   signing/sbom for release binaries
    (the repo does not produce release artifacts yet — check if it should, per
    the "not ready for adoption" README note).
 4. Pin action versions by commit SHA instead of tags (research the standard

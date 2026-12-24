@@ -106,6 +106,28 @@ type Registry struct {
 	// cannot produce them (the KWOK bed has no policy layer, so it cannot supply
 	// every pin); without it, which bed is canonical lives only in prose.
 	CanonicalBed string `yaml:"canonical_bed,omitempty" json:"canonical_bed,omitempty"`
+	// ObservedPins names pins that are RECORDED but not CALIBRATED, because their
+	// value is a function of the machine that produced it rather than of anything
+	// the bed serves.
+	//
+	// The backstop image is built locally, so its digest depends on the builder
+	// (Docker version, layer digests) and can never agree across machines. Linting
+	// it reported drift on every machine but the one that recorded it, and on every
+	// source change too, since a rebuilt image is a new digest - drift that said
+	// nothing about the bed. The assertion that does matter, that the build is
+	// deterministic and content-addressed, is a unit test
+	// (TestBackstopImageIsDeterministic) and runs wherever the code runs.
+	ObservedPins []string `yaml:"observed_pins,omitempty" json:"observed_pins,omitempty"`
+}
+
+// IsObservedPin reports whether a pin is recorded but not calibrated.
+func (r *Registry) IsObservedPin(name string) bool {
+	for _, p := range r.ObservedPins {
+		if p == name {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckByID returns one entry.
