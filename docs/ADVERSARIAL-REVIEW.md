@@ -274,6 +274,9 @@ sources, (2) a recommendation (adopt / prototype / ignore, with reason), and
 (3) anything that surprised. Order of execution: R2, R9, F1-F5 fixes first
 (cheap, no research), then R1, R3-R8.
 
+Delivered briefs are written up under `docs/research/`: R6 (supply chain) and
+R9 (the registry's lifecycle hazards) so far.
+
 ### R1 — Rattle / Lean-style formal verification: what is actually possible here
 
 Background already established (verify before spending on this): "Rattle" is

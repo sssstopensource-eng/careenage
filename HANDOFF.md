@@ -236,6 +236,7 @@ action.yml                the reusable GitHub Action (a thin wrapper)
 templates/careenage.yml   the GitLab CI component (a thin wrapper)
 .github/workflows/ci.yml  careenage's own CI (on GitHub)
 docs/ADVERSARIAL-REVIEW.md  the v1 review, its findings and the tranches
+docs/research/            the research briefs the review set (R6, R9 so far)
 docs/GETTING-STARTED.md   from a fresh clone to a running bed
 docs/CI.md                how to use the two adapters
 docs/DESIGN.md            why each principle exists
