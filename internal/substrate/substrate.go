@@ -88,6 +88,10 @@ type Substrate interface {
 	KubeconfigPath(ctx context.Context, name string) (string, error)
 	// Identity returns the live identity of an existing cluster.
 	Identity(ctx context.Context, name string) (Identity, error)
+	// LoadImage makes a locally built image available to the cluster's nodes.
+	// It is how a bed ships a component built from its own source, which no
+	// registry holds.
+	LoadImage(ctx context.Context, name, image string) error
 	// Exists reports whether the cluster is present.
 	Exists(ctx context.Context, name string) (bool, error)
 }

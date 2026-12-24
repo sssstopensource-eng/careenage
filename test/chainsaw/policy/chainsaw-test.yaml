@@ -1,0 +1,122 @@
+# Static guardrail assertions for the policy layer, run by `careenage policy
+# verify` (which is also how Chainsaw is reached: through the one guarded exec
+# path, with the bed's private kubeconfig).
+#
+# What this suite asserts is the INSTALLED state and the two verdicts a policy
+# layer must produce. The boundary cases live in the value grid
+# (internal/policy/grid.go), which the in-cluster proof drives through the API
+# server: duplicating them here would create a second copy to drift.
+#
+# Assertions that touch a LIST use a projection rather than an inline list.
+# Chainsaw compares an inline list element-wise AND for length, so asserting
+# `webhooks: [{...}]` fails against a configuration that legitimately has two
+# webhooks - with a diff that shows the whole object rather than the mismatch.
+#
+# skipDelete is deliberate. careenage never deletes inside a cluster - a clean
+# start is destroy-and-recreate - so the test leaves what it created for the
+# bed's own teardown.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: policy-layer
+spec:
+  # The cluster is named, not inherited. careenage scrubs KUBE* from every child
+  # process, so a runner that only reads KUBECONFIG cannot be pointed at a bed at
+  # all; `careenage policy verify` registers the bed as "careenage" on the
+  # command line instead.
+  cluster: careenage
+  # No namespace is declared: Chainsaw generates a fresh one per run, so the pod
+  # this suite creates cannot collide with the one a previous run left behind.
+  # Pods are almost entirely immutable, so re-applying a fixed name would fail on
+  # the second run rather than proving anything.
+  #
+  # skipDelete is deliberate. careenage never deletes inside a cluster - a clean
+  # start is destroy-and-recreate - so what this suite creates is left for the
+  # bed's own teardown.
+  skipDelete: true
+  steps:
+    - name: the fail-closed backstop is registered fail-closed
+      try:
+        - assert:
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingWebhookConfiguration
+              metadata:
+                name: careenage-backstop
+              (length(webhooks) == `1`): true
+              (webhooks[0].failurePolicy == 'Fail'): true
+              (webhooks[0].admissionReviewVersions[0] == 'v1'): true
+              (contains(webhooks[0].rules[0].operations, 'CREATE')): true
+
+    - name: the main policy webhook fails open, which is what the backstop covers
+      try:
+        - assert:
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingWebhookConfiguration
+              metadata:
+                name: gatekeeper-validating-webhook-configuration
+              (webhooks[?name == 'validation.gatekeeper.sh'] | [0].failurePolicy == 'Ignore'): true
+
+    - name: the ValidatingAdmissionPolicy compiled with no expression warnings
+      try:
+        - assert:
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingAdmissionPolicy
+              metadata:
+                name: careenage-workload-hardening
+              # A CEL type error under failurePolicy: Fail denies every write, so
+              # an empty warnings list is the evidence that the policy compiled.
+              (length(status.typeChecking.expressionWarnings || `[]`) == `0`): true
+              (spec.failurePolicy == 'Fail'): true
+        - assert:
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingAdmissionPolicyBinding
+              metadata:
+                name: careenage-workload-hardening
+
+    - name: both rules are instantiated as Gatekeeper constraints
+      try:
+        - assert:
+            resource:
+              apiVersion: templates.gatekeeper.sh/v1
+              kind: ConstraintTemplate
+              metadata:
+                name: careenageimageprovenance
+        - assert:
+            resource:
+              apiVersion: templates.gatekeeper.sh/v1
+              kind: ConstraintTemplate
+              metadata:
+                name: careenageworkloadhardening
+        - assert:
+            resource:
+              apiVersion: constraints.gatekeeper.sh/v1beta1
+              kind: CareenageImageProvenance
+              metadata:
+                name: careenage-image-provenance
+              (spec.parameters.registryHost == 'registry.acme.example'): true
+
+    - name: a compliant workload is admitted and exists
+      try:
+        - apply:
+            file: resources/allowed-pod.yaml
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: chainsaw-allowed-pod
+
+    - name: a forbidden workload is refused
+      try:
+        # The operation must fail. That it failed FOR THE POLICY REASON is
+        # asserted by the proof script, which can read the denial text; an error
+        # check here would also pass on a typo in the manifest.
+        - apply:
+            file: resources/forbidden-pod.yaml
+            expect:
+              - check:
+                  ($error != null): true

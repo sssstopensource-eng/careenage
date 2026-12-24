@@ -1,0 +1,12 @@
+# A workload the policy layer must refuse: a mutable :latest image from a
+# registry that is not the org's.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: chainsaw-forbidden-pod
+  labels:
+    app: chainsaw-forbidden-pod
+spec:
+  containers:
+    - name: app
+      image: docker.io/library/nginx:latest

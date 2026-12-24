@@ -1,0 +1,46 @@
+# A bed with the admission-policy layer.
+#
+# Same topology as the example bed, plus the policy engines. A bed selects rules
+# and engines; the rules themselves live in the core, and the org value they need
+# (the registry host) comes from the org config.
+
+name: policy
+
+kubernetes:
+  minor: "1.37"
+
+nodes:
+  - role: control-plane
+    count: 1
+    schedulable: true
+
+  - role: worker
+    count: 2
+    zones: [a, b]
+
+registries:
+  # No mirror: the policy bed pulls its engines from upstream and needs no local
+  # registry to stand in for the production host.
+  mirror: false
+
+emulator:
+  image: floci/floci:latest
+
+policy:
+  # Rules come from the core. Declaring a rule no engine carries is refused at
+  # load time rather than silently ignored.
+  rules:
+    - careenage-image-provenance
+    - careenage-workload-hardening
+
+  # The engines that carry them:
+  #   vap        a ValidatingAdmissionPolicy, in-process in the API server, so it
+  #              cannot fail open
+  #   gatekeeper the main policy webhook, the policy-as-data engine, whose
+  #              validating webhook fails open (failurePolicy: Ignore)
+  #   backstop   careenage's own webhook, registered with failurePolicy: Fail, so
+  #              a rule it carries cannot be lost to a fail-open webhook
+  engines:
+    - vap
+    - gatekeeper
+    - backstop

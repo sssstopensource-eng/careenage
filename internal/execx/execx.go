@@ -221,8 +221,27 @@ func (g *Guard) run(ctx context.Context, path string, args ...string) ([]byte, e
 // every non-kubectl/helm process, so no child inherits AWS_* or KUBE* and no
 // child can reach a real cloud account.
 func Command(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return CommandEnv(ctx, nil, name, args...)
+}
+
+// CommandEnv is Command with extra environment variables, for a child that needs
+// build settings (GOOS, GOARCH, CGO_ENABLED).
+//
+// The extras are added AFTER scrubbing and are checked against the same rules,
+// so this cannot be used to hand a child the credentials scrubbing just removed.
+func CommandEnv(ctx context.Context, extra []string, name string, args ...string) ([]byte, error) {
+	return CommandDir(ctx, "", extra, name, args...)
+}
+
+// CommandDir is CommandEnv run in a specific working directory, for a child that
+// resolves its inputs relative to the directory it starts in (a build).
+func CommandDir(ctx context.Context, dir string, extra []string, name string, args ...string) ([]byte, error) {
+	if dropped := scrub.Dropped(extra); len(dropped) > 0 {
+		return nil, exitcode.Refusedf("refusing to pass %s to %s: those are scrubbed", strings.Join(dropped, ", "), name)
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = scrub.Current()
+	cmd.Dir = dir
+	cmd.Env = append(scrub.Current(), extra...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

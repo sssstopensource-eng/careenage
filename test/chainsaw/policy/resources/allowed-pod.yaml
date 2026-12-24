@@ -1,0 +1,12 @@
+# A workload the policy layer must admit: an image from the org registry, pinned
+# to an immutable tag, no privileged container, no host network, no hostPath.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: chainsaw-allowed-pod
+  labels:
+    app: chainsaw-allowed-pod
+spec:
+  containers:
+    - name: app
+      image: registry.acme.example/team/app:1.2.3

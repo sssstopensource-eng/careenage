@@ -64,6 +64,7 @@ func runBed(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("bed "+sub, flag.ContinueOnError)
 	common := registerCommon(fs)
 	bedPath := fs.String("bed", "", "path to the declarative bed spec (required for up)")
+	sourceDir := fs.String("source-dir", ".", "careenage's own source tree, used to build the fail-closed backstop webhook")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitcode.Refusedf("%v", err)
 	}
@@ -82,7 +83,11 @@ func runBed(ctx context.Context, args []string) error {
 		if name == "" {
 			name = spec.Name
 		}
-		b, err := bed.Up(ctx, r.bedConfig(spec, name))
+		cfg, err := r.bedConfig(spec, name, *sourceDir)
+		if err != nil {
+			return err
+		}
+		b, err := bed.Up(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -172,10 +177,33 @@ func runPolicy(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("policy "+sub, flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to the org config file")
 	dir := fs.String("dir", "", "directory to write the grid into (grid)")
+	name := fs.String("name", "", "bed name (verify)")
+	stateDir := fs.String("state-dir", defaultStateDir(), "state directory (verify)")
+	testDir := fs.String("test-dir", "test/chainsaw/policy", "directory of Chainsaw suites (verify)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitcode.Refusedf("%v", err)
 	}
 	switch sub {
+	case "verify":
+		if *name == "" {
+			return exitcode.Refusedf("--name is required")
+		}
+		b, err := bed.Load(ctx, bed.Config{Name: *name, StateDir: *stateDir})
+		if err != nil {
+			return err
+		}
+		chainsawBin, err := tools.Ensure(ctx, "chainsaw")
+		if err != nil {
+			return err
+		}
+		return policy.VerifyInCluster(ctx, policy.VerifyConfig{
+			Guard:       b.Guard,
+			Namespace:   bed.WorkloadNamespace,
+			ChainsawBin: chainsawBin,
+			Kubeconfig:  b.Guard.Kubeconfig(),
+			Context:     "kind-" + *name,
+			TestDir:     *testDir,
+		})
 	case "test":
 		if *configPath == "" {
 			return exitcode.Refusedf("--config is required")
@@ -329,7 +357,7 @@ func (c *commonFlags) load() (*resolved, error) {
 
 // bedConfig combines the org config with the declarative bed spec. The spec
 // describes topology; every org-specific value comes from the org config.
-func (r *resolved) bedConfig(spec *bedspec.Spec, name string) bed.Config {
+func (r *resolved) bedConfig(spec *bedspec.Spec, name, sourceDir string) (bed.Config, error) {
 	expanded := spec.Expand(r.cfg.RegistryHost)
 	expanded.Name = name
 	var users []bed.ScopedUser
@@ -343,6 +371,10 @@ func (r *resolved) bedConfig(spec *bedspec.Spec, name string) bed.Config {
 	for _, a := range spec.Addons {
 		adns = append(adns, bed.Addon{Name: a.Name, Credentials: a.Credentials})
 	}
+	pol, err := policyConfig(spec, r.cfg.RegistryHost)
+	if err != nil {
+		return bed.Config{}, err
+	}
 	return bed.Config{
 		Name:          name,
 		Spec:          expanded,
@@ -352,8 +384,34 @@ func (r *resolved) bedConfig(spec *bedspec.Spec, name string) bed.Config {
 		EmulatorImage: spec.Emulator.Image,
 		IAMUsers:      users,
 		Addons:        adns,
+		Policy:        pol,
+		SourceDir:     sourceDir,
 		StateDir:      r.state,
+	}, nil
+}
+
+// policyConfig resolves the bed's declared policy layer against the core rule
+// set.
+//
+// A rule or engine that cannot be resolved is an error, never a skipped
+// entry: a policy layer that silently installs fewer rules than the bed asked
+// for is worse than one that refuses to install at all.
+func policyConfig(spec *bedspec.Spec, registryHost string) (*bed.Policy, error) {
+	if spec.Policy == nil {
+		return nil, nil
 	}
+	out := &bed.Policy{Params: policy.Params{RegistryHost: registryHost}}
+	for _, name := range spec.Policy.Rules {
+		rule, err := policy.RuleByName(name)
+		if err != nil {
+			return nil, err
+		}
+		out.Rules = append(out.Rules, rule)
+	}
+	for _, name := range spec.Policy.Engines {
+		out.Engines = append(out.Engines, policy.Engine(name))
+	}
+	return out, nil
 }
 
 func defaultStateDir() string {
@@ -371,12 +429,14 @@ func usage() {
 	fmt.Fprint(os.Stderr, `careenage - local replica of a production platform
 
 Usage:
-  careenage bed up   --config ORG.yaml --bed BED.yaml [--name NAME]
+  careenage bed up   --config ORG.yaml --bed BED.yaml [--name NAME] [--source-dir DIR]
   careenage bed down --config ORG.yaml --name NAME
   careenage verify   --config ORG.yaml --name NAME
   careenage kubectl  --config ORG.yaml --name NAME [kubectl args...]
   careenage tools    install|list [TOOL...]
-  careenage policy   test --config ORG.yaml | grid [--dir DIR]
+  careenage policy   test --config ORG.yaml
+  careenage policy   grid [--dir DIR]
+  careenage policy   verify --config ORG.yaml --name NAME [--test-dir DIR]
 
 Exit codes: 0 pass, 1 fail, 2 baseline, 3 transient, 4 refused.
 `)

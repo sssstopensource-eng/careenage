@@ -85,7 +85,7 @@ func VAPObjects(rules []Rule, p Params) ([]Object, error) {
 						MatchExpressions: []vapMatchExpression{{
 							Key:      "kubernetes.io/metadata.name",
 							Operator: "NotIn",
-							Values:   SystemNamespaces,
+							Values:   ExemptNamespaces,
 						}},
 					},
 				},

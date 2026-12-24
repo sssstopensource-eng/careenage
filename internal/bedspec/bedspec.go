@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/forrestthomas/careenage/internal/addons"
+	"github.com/forrestthomas/careenage/internal/policy"
 	"github.com/forrestthomas/careenage/internal/substrate"
 )
 
@@ -31,6 +32,22 @@ type Spec struct {
 	Emulator Emulator `yaml:"emulator"`
 	// Addons are the add-ons to install after the cluster is up.
 	Addons []Addon `yaml:"addons"`
+	// Policy is the admission-policy layer to install. Absent means the bed has
+	// no policy layer.
+	Policy *Policy `yaml:"policy"`
+}
+
+// Policy declares the admission-policy layer a bed installs.
+//
+// A bed selects rules and engines; it never describes a rule. The rules live in
+// the core, so two beds cannot enforce subtly different versions of the same
+// rule, and an org value a rule needs comes from the org config rather than from
+// the bed.
+type Policy struct {
+	// Rules are the rules to install, by name.
+	Rules []string `yaml:"rules"`
+	// Engines are the enforcement points to install: vap, gatekeeper, backstop.
+	Engines []string `yaml:"engines"`
 }
 
 // Addon is one add-on to install.
@@ -171,6 +188,9 @@ func (s *Spec) Validate() error {
 			return fmt.Errorf("emulator.iam.users[%d] (%s): policy needs a name and a document", i, u.Name)
 		}
 	}
+	if err := s.validatePolicy(); err != nil {
+		return err
+	}
 	declared := map[string]bool{}
 	for _, u := range s.Emulator.IAM.Users {
 		declared[u.Name] = true
@@ -181,6 +201,44 @@ func (s *Spec) Validate() error {
 		}
 		if a.Credentials != "" && !declared[a.Credentials] {
 			return fmt.Errorf("addons[%d] (%s): credentials %q is not a declared IAM user", i, a.Name, a.Credentials)
+		}
+	}
+	return nil
+}
+
+// validatePolicy refuses a policy layer this version cannot honour. A rule no
+// declared engine carries, or an engine that does not exist, would install
+// something that looks like enforcement and is not.
+func (s *Spec) validatePolicy() error {
+	if s.Policy == nil {
+		return nil
+	}
+	if len(s.Policy.Rules) == 0 {
+		return fmt.Errorf("policy declares no rules")
+	}
+	if len(s.Policy.Engines) == 0 {
+		return fmt.Errorf("policy declares no engines")
+	}
+	engines := map[policy.Engine]bool{}
+	for i, name := range s.Policy.Engines {
+		if !policy.ValidEngine(name) {
+			return fmt.Errorf("policy.engines[%d]: unknown engine %q", i, name)
+		}
+		engines[policy.Engine(name)] = true
+	}
+	for i, name := range s.Policy.Rules {
+		rule, err := policy.RuleByName(name)
+		if err != nil {
+			return fmt.Errorf("policy.rules[%d]: %w", i, err)
+		}
+		carried := false
+		for _, e := range rule.Engines {
+			if engines[e] {
+				carried = true
+			}
+		}
+		if !carried {
+			return fmt.Errorf("policy.rules[%d] (%s): none of the declared engines carries this rule, so it would be a silent no-op", i, name)
 		}
 	}
 	return nil

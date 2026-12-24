@@ -9,13 +9,25 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// SystemNamespaces are the namespaces the policy layer does not match.
+// SystemNamespace is where careenage's own components run: controllers, the
+// policy engine, the backstop, and the policy objects themselves.
+const SystemNamespace = "careenage-system"
+
+// WorkloadNamespace is where the workloads a policy layer is proven against
+// land. It is separate from the system namespace because a test workload is not
+// a system component.
+const WorkloadNamespace = "careenage-workloads"
+
+// ExemptNamespaces are the namespaces the rules do not police.
 //
-// It is not an oversight: kube-proxy, the CNI and the storage plugins run
-// privileged and on the host network by design. A rule that matched them would
-// refuse the control plane's own components, and a fail-closed backstop that
-// matched them could lock an operator out of the cluster it exists to protect.
-var SystemNamespaces = []string{"kube-system", "kube-public", "kube-node-lease"}
+// This is not an oversight, it is what makes the rules usable. kube-proxy, the
+// CNI and the storage plugins run privileged and on the host network by design,
+// so a rule that matched kube-system would refuse the control plane's own
+// components. And a fail-closed backstop that matched careenage's own namespace
+// could refuse the very pods that answer it - the webhook would lock the
+// operator out of the cluster it exists to protect. Everything a bed's policy
+// layer is proven against lives in WorkloadNamespace instead.
+var ExemptNamespaces = []string{"kube-system", "kube-public", "kube-node-lease", SystemNamespace}
 
 // imageProvenanceRego is the ConstraintTemplate body for the provenance rule.
 //
@@ -170,7 +182,7 @@ func constraints(rules []Rule, p Params) ([]Object, error) {
 				EnforcementAction: "deny",
 				Match: constraintMatch{
 					Kinds:              []constraintKind{{APIGroups: []string{""}, Kinds: []string{"Pod"}}},
-					ExcludedNamespaces: SystemNamespaces,
+					ExcludedNamespaces: ExemptNamespaces,
 				},
 				Parameters: constraintParams(r, p),
 			},

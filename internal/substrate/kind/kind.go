@@ -114,6 +114,19 @@ func (s *Substrate) Destroy(ctx context.Context, name string) error {
 	return nil
 }
 
+// LoadImage loads a locally built image into the cluster's nodes.
+//
+// The image is not in any registry: it is built from careenage's own source for
+// the bed, so kind loads it directly into each node's containerd. A Pod that
+// uses it must set imagePullPolicy: Never, or the kubelet would look for it in a
+// registry that does not have it.
+func (s *Substrate) LoadImage(ctx context.Context, name, image string) error {
+	if _, err := execx.Command(ctx, "kind", "load", "docker-image", "--name", name, image); err != nil {
+		return fmt.Errorf("kind load docker-image %s into %s: %w", image, name, err)
+	}
+	return nil
+}
+
 // Identity reads the live identity of the cluster: the API server URL from its
 // kubeconfig, the node names from kind, and the server minor from the API
 // server itself (never predicted from the image tag).

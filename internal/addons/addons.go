@@ -36,6 +36,17 @@ type Installer interface {
 	Install(ctx context.Context, env Env) error
 }
 
+// Gatekeeper is the add-on name for the main policy engine.
+const Gatekeeper = "gatekeeper"
+
+// gatekeeperChartVersion pins the policy engine's chart. The pin is recorded in
+// the fidelity registry: a chart bump changes how a rule is evaluated, so it
+// must invalidate the calibration rather than pass silently.
+const gatekeeperChartVersion = "3.24.0"
+
+// gatekeeperRepo is where the pinned chart is published.
+const gatekeeperRepo = "https://open-policy-agent.github.io/gatekeeper/charts"
+
 // ackServices are the ACK controllers this version supports.
 var ackServices = map[string]bool{"s3": true, "iam": true, "sqs": true}
 
@@ -50,6 +61,9 @@ func For(name string) (Installer, error) {
 	}
 	if name == "kro" {
 		return kroInstaller{}, nil
+	}
+	if name == Gatekeeper {
+		return gatekeeperInstaller{}, nil
 	}
 	return nil, fmt.Errorf("unknown add-on %q", name)
 }
@@ -96,6 +110,40 @@ func (k kroInstaller) Install(ctx context.Context, env Env) error {
 	}
 	if _, err := env.Helm.Helm(ctx, args...); err != nil {
 		return fmt.Errorf("install kro: %w", err)
+	}
+	return nil
+}
+
+// gatekeeperInstaller installs Gatekeeper, the main policy engine, as the bed's
+// policy webhook.
+//
+// The failure policy is set EXPLICITLY to Ignore rather than left to the chart's
+// default, even though Ignore IS the default: this webhook is the one that fails
+// open, and the fail-closed backstop exists because of it. Writing the value
+// down makes the bed's premise visible instead of inherited, so a chart that
+// changes its default cannot quietly change what the bed is proving.
+type gatekeeperInstaller struct{}
+
+func (g gatekeeperInstaller) Name() string { return Gatekeeper }
+
+func (g gatekeeperInstaller) Install(ctx context.Context, env Env) error {
+	// The chart reference is the bare name: with --repo, helm resolves it
+	// against that index, and the "repo/chart" form is not accepted there.
+	args := []string{
+		"upgrade", "--install", "gatekeeper", "gatekeeper",
+		"--repo", gatekeeperRepo,
+		"--version", gatekeeperChartVersion,
+		"--namespace", env.Namespace, "--create-namespace",
+		"--wait", "--timeout", "5m",
+		"--set", "validatingWebhookFailurePolicy=Ignore",
+		"--set", "mutatingWebhookFailurePolicy=Ignore",
+		// The chart's default is three controller replicas. A bed is a local
+		// replica, and three controllers per bed is the difference between one
+		// bed and two on a laptop's Docker VM.
+		"--set", "replicas=1",
+	}
+	if _, err := env.Helm.Helm(ctx, args...); err != nil {
+		return fmt.Errorf("install gatekeeper: %w", err)
 	}
 	return nil
 }

@@ -25,11 +25,18 @@ import (
 	"github.com/forrestthomas/careenage/internal/emulator/floci"
 	"github.com/forrestthomas/careenage/internal/execx"
 	"github.com/forrestthomas/careenage/internal/guard"
+	"github.com/forrestthomas/careenage/internal/policy"
 	"github.com/forrestthomas/careenage/internal/substrate"
 )
 
-// SystemNamespace is the careenage-owned namespace the run ID is written into.
-const SystemNamespace = "careenage-system"
+// SystemNamespace is the careenage-owned namespace the run ID is written into,
+// and where controllers, policy objects and the backstop live.
+const SystemNamespace = policy.SystemNamespace
+
+// WorkloadNamespace is the run-owned namespace policy test workloads land in. It
+// is a second owned namespace, which is also what shows the ownership guard
+// works for more than one.
+const WorkloadNamespace = policy.WorkloadNamespace
 
 // Config describes the bed to bring up.
 type Config struct {
@@ -51,6 +58,12 @@ type Config struct {
 	IAMUsers []ScopedUser
 	// Addons are the add-ons to install after the cluster and emulator are up.
 	Addons []Addon
+	// Policy is the admission-policy layer to install. Nil means the bed has no
+	// policy layer.
+	Policy *Policy
+	// SourceDir is careenage's own source tree. It is required when the policy
+	// layer includes the backstop engine, whose image is built from it.
+	SourceDir string
 	// StateDir is the 0700 directory the run identity is stored under. It must
 	// live outside any git repo.
 	StateDir string
@@ -70,6 +83,9 @@ type Bed struct {
 	clientset      *kubernetes.Clientset
 	identityPath   string
 	allowedHosts   []string
+	// backstopImageID is the digest of the fail-closed webhook's image, empty
+	// when the bed installs no backstop.
+	backstopImageID string
 }
 
 // NewSubstrate is the substrate factory. It is a variable so tests can swap it.
@@ -99,12 +115,21 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		return nil, err
 	}
 	// A bed is all-or-nothing: if anything after the cluster exists fails, the
-	// cluster is destroyed so no half-built bed is left behind. A clean start is
-	// always destroy-and-recreate, never a repair.
+	// cluster AND the emulator are torn down so no half-built bed is left behind.
+	// A clean start is always destroy-and-recreate, never a repair.
+	//
+	// The emulator is tracked separately because it is started after the cluster:
+	// leaving its container behind makes the next run fail on a name conflict,
+	// which looks like a floci problem and is not one.
+	var startedEmulator emulator.Seam
 	defer func() {
-		if retErr != nil {
-			_ = sub.Destroy(ctx, cfg.Name)
+		if retErr == nil {
+			return
 		}
+		if startedEmulator != nil {
+			_ = startedEmulator.Stop(ctx)
+		}
+		_ = sub.Destroy(ctx, cfg.Name)
 	}()
 
 	identity, err := guard.New(cfg.Name, id.Minor, cfg.LabelDomain+"/run-id", id.Nodes)
@@ -136,6 +161,7 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 	if err := em.Start(ctx); err != nil {
 		return nil, err
 	}
+	startedEmulator = em
 
 	// The deployer principal is the emulator's own admin identity; give it a
 	// Secret too, so an add-on that declares no scoped user has something to
@@ -171,7 +197,7 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		}
 	}
 
-	return &Bed{
+	bed := &Bed{
 		Name:           cfg.Name,
 		Identity:       identity,
 		Emulator:       em,
@@ -181,7 +207,11 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		clientset:      cs,
 		identityPath:   identityPath,
 		allowedHosts:   cfg.AllowedHosts,
-	}, nil
+	}
+	if err := installPolicy(ctx, cfg, bed); err != nil {
+		return nil, err
+	}
+	return bed, nil
 }
 
 // Load attaches to an existing bed using its saved identity.
@@ -325,21 +355,23 @@ func IdentityPath(stateDir, name string) string {
 	return filepath.Join(stateDir, "beds", name, "identity.json")
 }
 
-// writeRunID writes the run ID into the cluster as a labelled namespace and a
+// writeRunID writes the run ID into the cluster as labelled namespaces and a
 // ConfigMap. A real cluster cannot hold this ID, which is what makes the guard
 // work.
 func writeRunID(ctx context.Context, cs *kubernetes.Clientset, labelDomain string, id *guard.Identity) error {
 	label := labelDomain + "/run-id"
-	_, err := cs.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   SystemNamespace,
-			Labels: map[string]string{label: id.RunID},
-		},
-	}, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create %s namespace: %w", SystemNamespace, err)
+	for _, ns := range []string{SystemNamespace, WorkloadNamespace} {
+		_, err := cs.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   ns,
+				Labels: map[string]string{label: id.RunID},
+			},
+		}, metav1.CreateOptions{})
+		if err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create %s namespace: %w", ns, err)
+		}
 	}
-	_, err = cs.CoreV1().ConfigMaps(SystemNamespace).Create(ctx, &corev1.ConfigMap{
+	_, err := cs.CoreV1().ConfigMaps(SystemNamespace).Create(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   "careenage-run-identity",
 			Labels: map[string]string{label: id.RunID},
