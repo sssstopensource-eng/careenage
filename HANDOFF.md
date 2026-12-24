@@ -87,7 +87,7 @@ tranches, each with a test where a test applies:
 
 Still open: **F7** (real-environment dry-run agreement — needs a real cluster,
 a policy question rather than a research one) and the remaining research briefs
-(R1–R5, R7, R8; R6 and R9 are delivered under `docs/research/`).
+(R1–R5, R8; R6, R7 and R9 are delivered under `docs/research/`).
 
 ## What milestone 7 added
 
@@ -244,7 +244,7 @@ templates/careenage.yml   the GitLab CI component (a thin wrapper)
 .github/dependabot.yml   grouped dependency updates (read its header: the
                           kubernetes group is the one that invalidates calibration)
 docs/ADVERSARIAL-REVIEW.md  the v1 review, its findings and the tranches
-docs/research/            the research briefs the review set (R6, R9 so far)
+docs/research/            the research briefs the review set (R6, R7, R9 so far)
 docs/GETTING-STARTED.md   from a fresh clone to a running bed
 docs/CI.md                how to use the two adapters
 docs/DESIGN.md            why each principle exists
