@@ -420,6 +420,13 @@ Milestones 1-2:
   hijacked), and `allow_unsafe_aws_endpoint_urls` for `http://`; S3 also needs
   path-style addressing.
 - **aws-cli < 2.13 ignores `AWS_ENDPOINT_URL`** — always pass `--endpoint-url`.
+- **The AWS CLI needs a region too, and will not invent one** (`NoRegion`). Pass
+  `--region` (from the org config) alongside `--endpoint-url` in every proof call.
+  Without it the calls work on a machine that has `~/.aws/config` and fail on a
+  runner, and because the proof scores a failed call as an absent resource, the
+  failure reads as a controller that did not reconcile (`queue X not found in
+  floci`) rather than as the CLI error it is. `s3api` falls back to us-east-1
+  while `sqs` and `iam` do not, so only half the checks break.
 - **Never write a literal AWS secret-key assignment into a script.** The file
   writer redacts that pattern to `***`, silently corrupting the script and
   producing a FALSE PASS in a denial test. Build env vars with an indirection
@@ -457,6 +464,15 @@ Milestone 3:
   layers, not its time-stamped ID) and the backstop build is deterministic
   (mtimes pinned, `-buildvcs=false`), so the recalibrated pin does hold for a
   later build.
+- **Chainsaw resolves its client from `$KUBECONFIG` / `~/.kube/config`, NOT from
+  `--cluster`.** `--cluster name=path:context` registers a cluster NAME; it does
+  not supply the configuration. Since every child is scrubbed of `KUBE*`, chainsaw
+  had no configuration on a runner (`invalid configuration: no configuration has
+  been provided`) and, on a machine that has `~/.kube/config`, silently asserted
+  against whatever cluster that file pointed at. `careenage policy verify` now
+  hands it the bed's kubeconfig as `KUBECONFIG` (see `execx.CommandKubeconfig`). If
+  this step ever reports an empty configuration again, that variable is what went
+  missing.
 - **Failure policy does not disable a webhook that is answering.** It only decides
   what happens when the webhook cannot answer. To take a webhook out of the
   picture, stop its process.

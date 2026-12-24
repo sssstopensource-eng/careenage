@@ -185,8 +185,14 @@ func verifyChainsaw(ctx context.Context, cfg VerifyConfig) error {
 	if err := checkKubeconfig(cfg.Kubeconfig); err != nil {
 		return err
 	}
-	cluster := fmt.Sprintf("careenage=%s:%s", cfg.Kubeconfig, cfg.Context)
-	out, runErr := execx.Command(ctx, cfg.ChainsawBin, "test", "--cluster", cluster, "--test-dir", cfg.TestDir, "--no-color")
+	// chainsaw resolves its client through client-go's default loading rules,
+	// NOT through --cluster (which registers a name without supplying the
+	// config). So the kubeconfig travels in the environment, and the two flags
+	// only name the target. Without the environment half this step failed on a
+	// runner with no ambient kubeconfig and, on a machine that has one, silently
+	// asserted against whatever cluster that file named.
+	out, runErr := execx.CommandKubeconfig(ctx, cfg.Kubeconfig, cfg.ChainsawBin,
+		chainsawArgs(cfg.Kubeconfig, cfg.Context, cfg.TestDir)...)
 	summary := string(out)
 
 	tests, failed := chainsawCounts(summary)
@@ -216,6 +222,24 @@ func chainsawWhy(runErr error) string {
 		return "chainsaw exited on its own"
 	}
 	return fmt.Sprintf("chainsaw failed: %v", runErr)
+}
+
+// chainsawArgs is the argument list for the assertion runner.
+//
+// --cluster registers the cluster name the suite resolves against, and
+// --kube-context names the context explicitly instead of leaving it to the
+// kubeconfig's current-context. Neither one supplies the configuration: that
+// arrives as KUBECONFIG (see execx.CommandKubeconfig), which is the half that was
+// missing. Kept as a function so the target the runner is given can be asserted
+// on directly, rather than only observed after a cluster is up.
+func chainsawArgs(kubeconfig, context, testDir string) []string {
+	return []string{
+		"test",
+		"--cluster", fmt.Sprintf("careenage=%s:%s", kubeconfig, context),
+		"--kube-context", context,
+		"--test-dir", testDir,
+		"--no-color",
+	}
 }
 
 // checkKubeconfig reports why the kubeconfig handed to chainsaw cannot be used,

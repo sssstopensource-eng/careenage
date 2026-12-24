@@ -133,9 +133,10 @@ against real and tampered bundles, not executed on a cluster here.
 F9's matrix could not run until the branch was pushed, so its first run was also
 the first time all seven proofs and the `adapters` job ran anywhere but a laptop.
 `verify` went green — which is what caught the image-ID determinism bug recorded
-above. The matrix then found three problems. All three are fixed; the last two
-turned out to be one root cause, and between them they are the best argument for
-running the proofs somewhere other than a laptop.
+above. The matrix then found three problems (A-C), all fixed; driving those to
+green surfaced two more (D, E), also fixed. B and C turned out to be one root
+cause, and between them these are the best argument for running the proofs
+somewhere other than a laptop.
 
 Run: `51654608749`, on the branch. The split is what identified the first one:
 **proofs 6 and 7 passed**, and those are exactly the beds that declare
@@ -173,6 +174,36 @@ Run: `51654608749`, on the branch. The split is what identified the first one:
   a reason that had nothing to do with drift. Fixed by pinning the stand-in's image
   to the live bed's own Kubernetes version (derived, not hardcoded) and by bringing
   the bed up before the stand-in exists.
+- **D — FIXED. Proof 2's verification called the AWS CLI without a region.** The
+  failures read as controllers not reconciling — `queue careenage-queue not found
+  in floci`, `policy careenage-policy not found in floci` — because careenage's own
+  `aws` calls were failing and the proof scored a failed call as an absent
+  resource. The cause was in the captured output all along: `An error occurred
+  (NoRegion): You must specify a region`. The calls passed `--endpoint-url` but
+  never `--region`, so they worked on a laptop (an `~/.aws/config` supplies one)
+  and failed on a runner (nothing does). It looked like a controller problem
+  because `s3api` falls back to us-east-1 while `sqs` and `iam` do not, so half the
+  checks passed. Fixed by passing both flags through `aws_admin`/`aws_scoped`, with
+  the region read from the org config, and verified by running the proof with no
+  ambient config at all.
+- **E — FIXED. Chainsaw was never actually given the bed's kubeconfig.** Proof 3's
+  assertion step failed on the runner with `invalid configuration: no configuration
+  has been provided` — while `kubectl` read that same file successfully in the same
+  `policy verify`, and while chainsaw's own startup dump showed it had parsed the
+  flag correctly (`Clusters map[careenage:{…bed3.kubeconfig kind-bed3}]`). Chainsaw
+  builds its client from client-go's default loading rules (`$KUBECONFIG`, then
+  `~/.kube/config`); `--cluster name=path:context` registers a cluster NAME and does
+  not supply the configuration. careenage scrubs `KUBE*` from every child, so on a
+  runner chainsaw had no configuration at all — and on a laptop it silently used
+  `~/.kube/config`, asserting against whatever cluster that file happened to name
+  and reporting green. Reproduced with a probe suite and a kubeconfig whose server
+  address is unique: given an ambient config, chainsaw dialled the ambient one and
+  ignored the path it was handed. Fixed by supplying the bed's kubeconfig as
+  `KUBECONFIG` through a new, narrow `execx.CommandKubeconfig` (scrubbing still runs
+  first, and `CommandEnv`'s refusal to re-add a scrubbed name still holds for every
+  other child), with `--kube-context` naming the context explicitly. Verified under
+  CI's condition — no ambient configuration — where the step now uses the file it is
+  handed.
 
 **Consequential fix:** the `proofs` job had no condition, so it gated every pull
 request — the opposite of what this file's header has always said ("too slow to

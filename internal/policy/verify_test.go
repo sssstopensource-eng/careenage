@@ -65,3 +65,22 @@ func TestCheckKubeconfigNamesTheFile(t *testing.T) {
 		t.Errorf("a readable kubeconfig must pass, got %v", err)
 	}
 }
+
+// TestChainsawArgsNameTheTarget pins the flags the runner is given. They are the
+// visible half of the target: the configuration itself travels in the child's
+// environment, because chainsaw builds its client from client-go's default
+// loading rules and ignores the path in --cluster for that purpose.
+func TestChainsawArgsNameTheTarget(t *testing.T) {
+	got := strings.Join(chainsawArgs("/bed/kubeconfig", "kind-bed3", "test/chainsaw/policy"), " ")
+	for _, want := range []string{
+		"test",
+		"--cluster careenage=/bed/kubeconfig:kind-bed3",
+		"--kube-context kind-bed3",
+		"--test-dir test/chainsaw/policy",
+		"--no-color",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("chainsaw args %q are missing %q", got, want)
+		}
+	}
+}

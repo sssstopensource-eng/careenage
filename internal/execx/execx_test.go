@@ -1,11 +1,38 @@
 package execx
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/forrestthomas/careenage/internal/exitcode"
 )
+
+// The refusal to re-add a scrubbed name is what keeps a caller from handing a
+// child the ambient cluster credentials, so it must stay in force on the generic
+// path even though one deliberate exception now exists.
+func TestCommandEnvStillRefusesAScrubbedName(t *testing.T) {
+	for _, kv := range []string{"KUBECONFIG=/tmp/other", "AWS_PROFILE=prod", "HELM_KUBECONTEXT=x", "TF_VAR_token=x"} {
+		_, err := CommandEnv(context.Background(), []string{kv}, "true")
+		var ec *exitcode.Error
+		if !errors.As(err, &ec) || ec.Code != exitcode.Refused {
+			t.Errorf("%s: expected Refused, got %v", kv, err)
+		}
+	}
+}
+
+// ...and the exception really does reach the child, since that is the only way
+// chainsaw can be pointed at the bed at all.
+func TestCommandKubeconfigDeliversTheTarget(t *testing.T) {
+	out, err := CommandKubeconfig(context.Background(), "/bed/kubeconfig", "sh", "-c", `printf %s "$KUBECONFIG"`)
+	if err != nil {
+		t.Fatalf("CommandKubeconfig: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "/bed/kubeconfig" {
+		t.Errorf("child saw KUBECONFIG=%q, want /bed/kubeconfig", got)
+	}
+}
 
 func TestRefusesCallerSuppliedTargetingFlags(t *testing.T) {
 	g := New("/tmp/kubeconfig", "kind-bed1")

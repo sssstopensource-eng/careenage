@@ -356,9 +356,33 @@ func CommandDir(ctx context.Context, dir string, extra []string, name string, ar
 	if dropped := scrub.Dropped(extra); len(dropped) > 0 {
 		return nil, exitcode.Refusedf("refusing to pass %s to %s: those are scrubbed", strings.Join(dropped, ", "), name)
 	}
+	return run(ctx, dir, append(scrub.Current(), extra...), name, args...)
+}
+
+// CommandKubeconfig runs a child that can only be pointed at a cluster through
+// the environment, with the bed's own kubeconfig as KUBECONFIG.
+//
+// Scrub removes KUBE* from every child, and CommandEnv refuses to put a scrubbed
+// name back. Both are deliberate - no child inherits the session's cluster
+// credentials - and this is the narrow, explicit exception: the path is the
+// target careenage means the child to reach, not a value that happened to be in
+// the environment. Scrubbing still happens first; this adds one variable to it.
+//
+// chainsaw is why it exists. It resolves its client through client-go's default
+// loading rules ($KUBECONFIG, then ~/.kube/config), and its --cluster flag
+// registers a cluster name WITHOUT supplying the configuration: with KUBE*
+// scrubbed, chainsaw had no configuration at all, and on a machine where
+// ~/.kube/config exists it silently asserted against whatever that file pointed
+// at. Neither is the bed.
+func CommandKubeconfig(ctx context.Context, kubeconfig, name string, args ...string) ([]byte, error) {
+	return run(ctx, "", append(scrub.Current(), "KUBECONFIG="+kubeconfig), name, args...)
+}
+
+// run starts a child with exactly the environment given.
+func run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(scrub.Current(), extra...)
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
