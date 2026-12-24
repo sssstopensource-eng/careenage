@@ -31,7 +31,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -50,7 +50,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -69,7 +69,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -88,7 +88,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -108,7 +108,7 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -128,7 +128,7 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -148,7 +148,7 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -169,7 +169,7 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -189,7 +189,7 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -209,7 +209,7 @@ checks:
         kubernetes_minor: "1.37"
         emulator: sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -228,7 +228,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -251,7 +251,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -274,7 +274,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -293,7 +293,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -316,7 +316,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -340,7 +340,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -363,7 +363,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -382,7 +382,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -401,7 +401,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -420,7 +420,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -439,7 +439,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -458,7 +458,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
@@ -477,7 +477,7 @@ checks:
       calibrated_against:
         kubernetes_minor: "1.37"
         pins:
-            backstop_image: sha256:468c6212502aae9aaf1f5d7df5f3f24661b00c5c4fd809ff622ee1881f3fc5ab
+            backstop_image: sha256:00d1be8d2b0f7cd08278980ff1ef389c744cb73f9ac743a5f1ed4c84898a50ed
             chainsaw: v0.2.15
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
