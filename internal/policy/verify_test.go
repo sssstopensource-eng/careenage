@@ -2,6 +2,8 @@ package policy
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,5 +32,36 @@ func TestChainsawWhyNamesTheExitError(t *testing.T) {
 	}
 	if strings.Contains(clean, "failed") {
 		t.Errorf("a clean exit must not be reported as a failure, got %q", clean)
+	}
+}
+
+// TestCheckKubeconfigNamesTheFile pins the gate that turns chainsaw's opaque
+// "no configuration has been provided" into a statement about careenage's own
+// input: which file, and what is wrong with it.
+func TestCheckKubeconfigNamesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "nope.kubeconfig")
+	if err := checkKubeconfig(missing); err == nil {
+		t.Error("a missing kubeconfig must be reported")
+	} else if !strings.Contains(err.Error(), missing) {
+		t.Errorf("the message must name the file, got %v", err)
+	}
+
+	empty := filepath.Join(dir, "empty.kubeconfig")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkKubeconfig(empty); err == nil {
+		t.Error("an empty kubeconfig must be reported")
+	} else if !strings.Contains(err.Error(), "is empty") {
+		t.Errorf("the message must say it is empty, got %v", err)
+	}
+
+	good := filepath.Join(dir, "good.kubeconfig")
+	if err := os.WriteFile(good, []byte("apiVersion: v1\nkind: Config\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkKubeconfig(good); err != nil {
+		t.Errorf("a readable kubeconfig must pass, got %v", err)
 	}
 }

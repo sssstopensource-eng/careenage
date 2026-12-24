@@ -177,6 +177,14 @@ func verifyChainsaw(ctx context.Context, cfg VerifyConfig) error {
 	if cfg.Kubeconfig == "" {
 		return exitcode.Refusedf("no kubeconfig for the bed")
 	}
+	// chainsaw is handed a PATH and loads the file itself, so a kubeconfig that
+	// cannot be read becomes chainsaw's error - "invalid configuration: no
+	// configuration has been provided" - which names neither the file nor the
+	// cause and reads as a chainsaw problem. Assert it here, where the message can
+	// say which file was unusable.
+	if err := checkKubeconfig(cfg.Kubeconfig); err != nil {
+		return err
+	}
 	cluster := fmt.Sprintf("careenage=%s:%s", cfg.Kubeconfig, cfg.Context)
 	out, runErr := execx.Command(ctx, cfg.ChainsawBin, "test", "--cluster", cluster, "--test-dir", cfg.TestDir, "--no-color")
 	summary := string(out)
@@ -208,6 +216,25 @@ func chainsawWhy(runErr error) string {
 		return "chainsaw exited on its own"
 	}
 	return fmt.Sprintf("chainsaw failed: %v", runErr)
+}
+
+// checkKubeconfig reports why the kubeconfig handed to chainsaw cannot be used,
+// or nil when it can.
+//
+// chainsaw receives a path and loads the file itself, with no environment to fall
+// back on (careenage scrubs KUBE* from every child), so a file that is missing or
+// empty produces chainsaw's own "no configuration has been provided" - a message
+// that names neither the file nor careenage, and sends a reader looking for a
+// chainsaw bug. Checking it first is what makes the difference legible.
+func checkKubeconfig(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return exitcode.Refusedf("chainsaw needs the bed's kubeconfig, and %s cannot be read: %v", path, err)
+	}
+	if info.Size() == 0 {
+		return exitcode.Refusedf("chainsaw needs the bed's kubeconfig, and %s is empty", path)
+	}
+	return nil
 }
 
 var (
