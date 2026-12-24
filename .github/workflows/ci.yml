@@ -1,0 +1,74 @@
+# careenage's own CI.
+#
+# The project's CI runs on GitHub (goal.md, decision 7). It is deliberately thin:
+# it runs the same CLI the adapters run, and the bed-dependent steps go through
+# the reusable Action in this repo (uses: ./) rather than re-implementing the
+# command line here. A CI job that grew its own copy of the command line would
+# be a third mechanism, and it would drift.
+#
+# `verify` needs no Docker. `bed` brings up a real cluster, so it is slower and
+# runs after verify.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: build, vet and unit-test
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...
+      - name: the adapters conform to one shared body
+        run: go run ./cmd/careenage ci conform
+      - name: the fidelity registry satisfies its schema and lint
+        run: go run ./cmd/careenage registry lint
+
+  bed:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: install kind
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - name: bring up the example bed through the adapter
+        uses: ./
+        with:
+          command: bed up
+          config: configs/example-org.yaml
+          bed: configs/example-bed.yaml
+          name: bed1
+      - name: verify the bed through the adapter
+        uses: ./
+        with:
+          command: verify
+          config: configs/example-org.yaml
+          name: bed1
+      - name: tear the bed down through the adapter
+        if: always()
+        uses: ./
+        with:
+          command: bed down
+          config: configs/example-org.yaml
+          name: bed1
+      - name: the guarded-bed proof, with its negative controls
+        run: bash test/integration/milestone1.sh
