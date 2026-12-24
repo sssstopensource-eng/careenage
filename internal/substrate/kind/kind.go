@@ -9,6 +9,7 @@ package kind
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -108,6 +109,14 @@ func (s *Substrate) Destroy(ctx context.Context, name string) error {
 	kcPath, _ := s.KubeconfigPath(ctx, name)
 	if err := s.provider.Delete(name, kcPath); err != nil {
 		return fmt.Errorf("kind delete %s: %w", name, err)
+	}
+	// kind removes the cluster from the kubeconfig by REWRITING the file, not by
+	// deleting it, so a kubeconfig whose only entry was this bed is left behind
+	// as a husk ("apiVersion: v1\nkind: Config") that a later read surfaces as
+	// client-go's "no configuration has been provided". The bed is gone, so its
+	// private kubeconfig should be too.
+	if err := os.Remove(kcPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove kubeconfig %s: %w", kcPath, err)
 	}
 	// Best effort: the registry is a side container, not part of the cluster.
 	_, _ = execx.Command(ctx, "docker", "rm", "-f", registryContainer(name))

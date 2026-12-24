@@ -9,7 +9,9 @@ package bed
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"github.com/forrestthomas/careenage/internal/emulator"
 	"github.com/forrestthomas/careenage/internal/emulator/floci"
 	"github.com/forrestthomas/careenage/internal/execx"
+	"github.com/forrestthomas/careenage/internal/exitcode"
 	"github.com/forrestthomas/careenage/internal/guard"
 	"github.com/forrestthomas/careenage/internal/policy"
 	"github.com/forrestthomas/careenage/internal/substrate"
@@ -130,6 +133,11 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 			_ = startedEmulator.Stop(ctx)
 		}
 		_ = sub.Destroy(ctx, cfg.Name)
+		// The identity may already be on disk if a later step failed, so a
+		// failed `up` must clear it too: leaving it behind would make the bed
+		// read as STALE state (identity present, cluster gone) instead of
+		// absent, which is the confusing case Load now refuses to hide.
+		_ = os.RemoveAll(filepath.Dir(IdentityPath(cfg.StateDir, cfg.Name)))
 	}()
 
 	identity, err := guard.New(cfg.Name, id.Minor, cfg.LabelDomain+"/run-id", id.Nodes)
@@ -215,21 +223,48 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 }
 
 // Load attaches to an existing bed using its saved identity.
+//
+// A bed that is not there is a REFUSAL (exit 4), not a failure, and the two
+// ways a bed can be absent are told apart because the remedy differs:
+//
+//   - no local state at all means the caller named a bed that does not exist
+//     ("no such bed");
+//   - local state whose cluster is gone means the bed was lost without being
+//     torn down — its docker was pruned, the daemon restarted, or it was never
+//     fully created — so the state is STALE and the fix is to remove it, not to
+//     retry.
+//
+// The distinction matters because a stale kubeconfig used to surface as
+// client-go's "no configuration has been provided" (exit 1), which reads as a
+// failure of whatever the caller was doing rather than as a bed that is absent.
 func Load(ctx context.Context, cfg Config) (*Bed, error) {
 	identityPath := IdentityPath(cfg.StateDir, cfg.Name)
 	identity, err := guard.Load(identityPath)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, exitcode.Refusedf("no such bed %q: no local state at %s", cfg.Name, identityPath)
+		}
+		return nil, exitcode.Refusedf("bed %q has unreadable local state: %v", cfg.Name, err)
 	}
 	kubeconfigDir := filepath.Join(cfg.StateDir, "kubeconfigs")
 	sub := NewSubstrate(kubeconfigDir)
+	// The substrate, not the local state, is the authority on whether the bed
+	// exists: an identity file survives a cluster that has been lost.
+	exists, err := sub.Exists(ctx, cfg.Name)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, exitcode.Refusedf("bed %q is gone: local state remains at %s but its cluster no longer exists; remove the state directory and bring the bed up again",
+			cfg.Name, filepath.Dir(identityPath))
+	}
 	kcPath, err := sub.KubeconfigPath(ctx, cfg.Name)
 	if err != nil {
 		return nil, err
 	}
 	cs, err := clientsetFromKubeconfig(kcPath)
 	if err != nil {
-		return nil, err
+		return nil, exitcode.Refusedf("bed %q exists but its kubeconfig at %s is unusable: %v", cfg.Name, kcPath, err)
 	}
 	port, err := freePort()
 	if err != nil {
@@ -298,13 +333,24 @@ func (b *Bed) Minor(ctx context.Context) (string, error) {
 
 // Down stops the emulator and destroys the cluster. There is no deleting inside
 // the cluster: the whole bed goes away and is recreated for a clean start.
+//
+// It also removes the bed's local state (the identity file), because once the
+// cluster is gone that state is meaningless: leaving it behind would make a
+// later command read the bed as STALE rather than absent. The private
+// kubeconfig is removed by the substrate's Destroy.
 func (b *Bed) Down(ctx context.Context) error {
 	emErr := b.Emulator.Stop(ctx)
 	subErr := b.substrate.Destroy(ctx, b.Name)
 	if emErr != nil {
 		return emErr
 	}
-	return subErr
+	if subErr != nil {
+		return subErr
+	}
+	if err := os.RemoveAll(filepath.Dir(b.identityPath)); err != nil {
+		return fmt.Errorf("remove bed state %s: %w", filepath.Dir(b.identityPath), err)
+	}
+	return nil
 }
 
 // ScopedUser is one scoped emulator identity: a user and the single policy

@@ -276,10 +276,17 @@ Milestone 3:
 
 Known warts (small, not yet fixed):
 
-- A command run against a bed that no longer exists leaves a 28-byte empty
-  kubeconfig in `<state>/kubeconfigs/<name>.kubeconfig` and a `bed down` for it
-  then fails with a confusing "no configuration has been provided" instead of
-  "no such bed". Worth a refusal (exit 4) that says which of the two it is.
+- None currently tracked.
+
+A wart that WAS fixed (keep the lesson): a command against a bed that no longer
+exists used to leave a 28-byte empty kubeconfig and then fail with client-go's
+"no configuration has been provided" (exit 1). Root cause: kind's
+`kubeconfig.RemoveKIND` removes the cluster from a kubeconfig by REWRITING the
+file, not deleting it, so a kubeconfig whose only entry was the bed survives as a
+husk. Now `bed.Load` refuses with exit 4 and tells the two cases apart (no local
+state = "no such bed"; identity present but cluster gone = stale state), the kind
+substrate removes the kubeconfig on destroy, and `Down` clears the bed's local
+state. Pinned by `internal/bed/load_test.go`.
 
 ## Skills worth loading
 
