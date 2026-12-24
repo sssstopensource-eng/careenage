@@ -214,7 +214,7 @@ internal/bedspec          declarative bed spec (topology only)
 internal/scrub            env scrubbing for every child process
 internal/guard            run identity + four-point pre-write check
 internal/execx            the one guarded kubectl/helm path (+ ReadOnly for real contexts)
-internal/substrate        Substrate interface (+ kind implementation, incl. KWOK nodes)
+internal/substrate        Substrate interface (+ kind implementation: KWOK nodes, the image cache)
 internal/emulator         emulator seam (+ floci implementation, IAM provisioning)
 internal/addons           ACK + kro + Gatekeeper + KWOK installers
 internal/policy           rule set, engine translations, value grid, backstop, verify
@@ -237,6 +237,7 @@ test/chainsaw/policy      declarative assertions run against a live bed
 test/replay               the reference replay's chart, config and tf fixture
 test/replay/topology      the topology rollout's declaration (milestone 6)
 test/integration/*.sh     milestone proofs
+test/integration/cache-verify.sh  the image cache's node-side check (see below)
 ci/adapter.sh             the ONE body both CI adapters invoke
 action.yml                the reusable GitHub Action (a thin wrapper)
 templates/careenage.yml   the GitLab CI component (a thin wrapper)
@@ -321,6 +322,68 @@ they are not.
 State (run identity, kubeconfigs, rendered objects) lives outside the repo,
 default `~/.careenage`, override with `CAREENAGE_HOME`. Pinned testers live in
 `$CAREENAGE_TOOLS` (default `~/.careenage/tools`) so they are cached across beds.
+
+## The image cache
+
+Every bed pulls images and charts from registries careenage does not control, and
+that dependence has a receipt: a chart fetch from a public registry once came back
+429 in CI, where it read as a proof failure rather than a third party being busy.
+One zot instance per HOST answers it — not one per bed, because a cache that dies
+with the bed caches nothing. `internal/substrate/kind/cache.go` runs it, and the
+cluster config points every node's containerd at it (the `registries.mirror` flag).
+
+- **Storage and config**: `<CAREENAGE_CACHE|~/.careenage/cache>`, deliberately NOT
+  under the bed state. `CAREENAGE_HOME` is a fresh mktemp directory per proof run,
+  so a cache derived from it would start empty every run and still report that it
+  started — and a cache that caches nothing looks exactly like one with nothing to
+  cache. The tools directory has the same shape, for the same reason.
+- **It outlives what it serves.** `bed down` removes the bed and leaves the cache
+  running; the check in `cache-verify.sh` leaves 124 MB of storage and the catalog
+  in place for the next bed.
+- **Inspect it**: `docker port careenage-cache 5000/tcp` for the loopback endpoint,
+  `curl http://<endpoint>/v2/_catalog` for what it holds, `docker logs
+  careenage-cache` for what it fetched, `du -sh ~/.careenage/cache` for the size.
+- **Clear it**: `docker rm -f careenage-cache && rm -rf ~/.careenage/cache`. The
+  next `bed up` recreates both.
+- **It is a cache, not a gate.** containerd falls back to the upstream when a
+  mirror miss returns 404, so a cold or stopped cache costs a pull rather than
+  failing the bed.
+- **On a CI runner it is per-job.** A fresh runner has an empty cache, so it removes
+  *repeat* pulls within a job — and, locally, across beds and runs — not the first
+  pull. Persisting `~/.careenage/cache` across jobs is what would change that.
+- **HTTP-only charts are mirrored in once, then pinned by digest.** A chart
+  repository cannot be cached by the registry proxy: the proxy speaks the OCI
+  distribution API, and a chart repo speaks an index file plus tarballs. So
+  `careenage cache mirror-chart --from <repo-url> --chart <name> [--version v]`
+  pulls the chart once and pushes it into the cache as an OCI artifact, printing the
+  digest to pin, and `careenage cache verify-chart --to <path> --chart <name>
+  --version <v> --digest <sha256:…>` asserts that the cached artifact still carries
+  it (exit 1 when it does not, so it is usable as a gate).
+- **Pin the CHART's digest, never the OCI artifact's.** helm stamps a timestamp into
+  the artifact's config blob, so the artifact digest differs on every push of a
+  byte-identical chart — the same chart mirrored twice gave `395c035e…` then
+  `f32cdec3…` — while the chart's own digest held at `bba8762b…`. The artifact's
+  *layer* is the chart tarball byte for byte, which is what makes the chart digest
+  both stable and checkable. It is the same distinction as `fidelity.ImageDigest`
+  against an image ID, and it is why `mirror-chart` labels the artifact digest as
+  not pinnable rather than printing it beside the one that is.
+
+Traps, all of them found by running it rather than reading about it:
+
+- **`http.compat: ["docker2s2"]` is required.** Without it zot rejects Docker
+  schema-2 manifests — every image Docker Hub serves — and reports only `manifest
+  invalid`, naming neither the format nor the fix.
+- **Paths are host-prefixed** (`/<upstream host>/<repo>`), so two upstreams can hold
+  the same repository path without one answering for the other, and one layout
+  serves node pulls, host pulls and OCI charts.
+- **An upstream's mirror endpoint carries the host**: `http://careenage-cache:5000/v2/<host>`.
+  containerd appends `/v2` only to an endpoint whose path is empty, and the cache
+  stores each upstream under its own prefix, so a bare `host:5000` would ask for a
+  path the cache does not serve. zot's own containerd documentation uses this form.
+- **It binds loopback only, on an ephemeral port**: it holds whatever the beds
+  pulled, and a fixed port would collide with a developer's own registry.
+- **It is pinned by digest** (`v2.1.24@sha256:9988964dc3f7…`), because it stands in
+  the path of every byte a bed pulls.
 
 ## Proofs
 

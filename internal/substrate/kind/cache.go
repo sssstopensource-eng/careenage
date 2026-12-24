@@ -131,6 +131,20 @@ func cacheConfig() ([]byte, error) {
 	return append(body, '\n'), nil
 }
 
+// CacheDir is where the cache keeps its configuration and storage.
+func CacheDir() string { return cacheDirFor() }
+
+// EnsureCache brings the cache up - if it is not already running the current
+// config - and returns its node endpoint and its loopback endpoint on the host.
+//
+// It exists for callers that have no bed. The cache belongs to the HOST, so the
+// `cache` command can reach it without inventing a cluster to hang it on, and
+// without a bed's state directory existing at all.
+func EnsureCache(ctx context.Context) (node, host string, err error) {
+	s := &Substrate{cacheDir: cacheDirFor()}
+	return s.startCache(ctx)
+}
+
 // startCache brings the cache up if it is not already running the current config,
 // and returns its node endpoint plus its loopback endpoint on the host.
 //
