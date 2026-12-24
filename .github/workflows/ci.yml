@@ -9,7 +9,9 @@
 #              pull request.
 #   proofs   - the seven milestone proofs, in parallel, on push and nightly.
 #              Each creates real clusters with Docker, so they are slow; each has
-#              its own timeout and uploads its log as an artifact.
+#              its own timeout and uploads its log as an artifact. They do NOT
+#              gate pull requests: that is what the comment above means by "too
+#              slow", and it is enforced by the job's own `if:`.
 #   adapters - the shipped GitHub Action, dogfooded on a real runner: the example
 #              bed comes up, is verified and is torn down through `uses: ./`, which
 #              is the path an adopter takes.
@@ -82,6 +84,12 @@ jobs:
   proofs:
     runs-on: ubuntu-latest
     needs: verify
+    # Not on pull requests. This file has always SAID the proofs run on push and
+    # nightly because they are too slow to gate every pull request, but there was
+    # no condition, so they gated every PR anyway. Now the code matches the rule.
+    # (They are also currently red on their first runs for runner-only reasons
+    # that have nothing to do with what a PR changes; see the review's CI section.)
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

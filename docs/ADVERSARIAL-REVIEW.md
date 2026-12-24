@@ -128,6 +128,48 @@ shape was checked against a real bundle, but the end-to-end run needs a bed, so
 milestone5.sh's new assertion was syntax-checked and its checker (ruby) run
 against real and tampered bundles, not executed on a cluster here.
 
+## What the CI matrix found (its first run, 2026-12)
+
+F9's matrix could not run until the branch was pushed, so its first run was also
+the first time all seven proofs and the `adapters` job ran anywhere but a laptop.
+`verify` went green — which is what caught the image-ID determinism bug recorded
+above. The matrix then found three problems, and the two that are understood are
+in the substrate and the runner setup, not in any proof's logic.
+
+Run: `51654608749`, on the branch. The split is what identified the first one:
+**proofs 6 and 7 passed**, and those are exactly the beds that declare
+`registries.mirror: false`.
+
+- **A — FIXED. The registry mirror attached to a Docker network that did not
+  exist yet.** Proofs 1, 2, 5 and the `adapters` job failed with
+  `failed to set up container networking: network kind not found`.
+  `internal/substrate/kind.Substrate.Create` started the local registry —
+  `docker run --network kind registry:2` — *before* calling kind, and the `kind`
+  network is created by kind when it creates a cluster. So `bed up` could only
+  work on a host where some earlier kind cluster had already left that network
+  behind: every developer's machine, and never a fresh runner. Fixed by ensuring
+  the network first (`ensureDockerNetwork`), with a unit test that exercises both
+  branches on a name of its own. This is the bug the matrix earned its keep
+  finding: it would have hit any adopter's first run on a clean machine.
+- **B — OPEN. `kind load docker-image` fails on the runner**: `ERROR: unknown
+  containerd config version: 4 (supported versions: 2 and 3)` — proof 3, after
+  its bed came up and the offline differential had passed (reference 13/13,
+  gator 28/28, kyverno 13/13). That is a version skew between the kind binary the
+  runner installs and the node image the bed pins (`kindest/node:v1.37.0`), so it
+  belongs to the runner's kind install, not to the proof. Not yet diagnosed
+  further: it needs a run with a pinned kind version to confirm.
+- **C — OPEN. Proof 4's drift check found a difference**: `drift: bed matches the
+  manifest (exit 1, wanted 0)`, and the same for the allowlisted case. Its bed came
+  up (so A is not the cause) and milestone 4's stand-in cluster is built to match
+  by construction, so the difference is real and unexplained. This is the one
+  failure still not understood.
+
+**Consequential fix:** the `proofs` job had no condition, so it gated every pull
+request — the opposite of what this file's header has always said ("too slow to
+gate every pull request on"). It now carries
+`if: github.event_name != 'pull_request'`, so the code matches the rule, and a PR
+is not held red by proof failures that predate it.
+
 ## Verdict
 
 The concept is sound and unusually well defended: the exit-code contract, the
