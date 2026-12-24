@@ -84,6 +84,32 @@ func TestCacheImageIsPinnedByDigest(t *testing.T) {
 	}
 }
 
+// TestCacheDirOutlivesTheRun pins the bug the first bed-level run found: the cache
+// directory must not move when CAREENAGE_HOME does.
+//
+// The proofs set CAREENAGE_HOME to a fresh temp directory per run, so a cache
+// derived from it starts empty every time - and still reports that it started,
+// which is the worst kind of wrong: a cache that caches nothing looks exactly
+// like a cache that has nothing to cache.
+func TestCacheDirOutlivesTheRun(t *testing.T) {
+	t.Setenv("CAREENAGE_CACHE", "")
+	t.Setenv("CAREENAGE_HOME", t.TempDir()+"/careenage-home")
+	first := cacheDirFor()
+	t.Setenv("CAREENAGE_HOME", t.TempDir()+"/careenage-home")
+	second := cacheDirFor()
+	if first != second {
+		t.Errorf("cache dir moved with CAREENAGE_HOME: %q then %q", first, second)
+	}
+	if strings.Contains(first, "careenage-home") {
+		t.Errorf("cache dir %q sits inside the bed state", first)
+	}
+
+	t.Setenv("CAREENAGE_CACHE", "/somewhere/else")
+	if got := cacheDirFor(); got != "/somewhere/else" {
+		t.Errorf("CAREENAGE_CACHE ignored: got %q", got)
+	}
+}
+
 // TestCacheEndpointsAreDistinct: nodes reach the cache by container name over the
 // docker network, so the node endpoint must not be the loopback one - a node
 // resolving 127.0.0.1 reaches itself.

@@ -48,9 +48,10 @@ type Substrate struct {
 	// kubeconfigDir is where each bed's private kubeconfig is written. The bed
 	// lifecycle chooses it; it must never be ~/.kube.
 	kubeconfigDir string
-	// cacheDir holds the image cache's config and storage. It is a sibling of
-	// kubeconfigDir, and unlike a bed it OUTLIVES one: a cache that dies with
-	// the bed caches nothing.
+	// cacheDir holds the image cache's config and storage. Deliberately NOT
+	// derived from kubeconfigDir: a bed's state directory is a throwaway temp
+	// directory in the proofs, so a cache placed beside it would be empty on
+	// every run - a cache that looks like one and caches nothing. See cacheDirFor.
 	cacheDir string
 }
 
@@ -59,8 +60,27 @@ func New(kubeconfigDir string) *Substrate {
 	return &Substrate{
 		provider:      cluster.NewProvider(),
 		kubeconfigDir: kubeconfigDir,
-		cacheDir:      filepath.Join(filepath.Dir(kubeconfigDir), "cache"),
+		cacheDir:      cacheDirFor(),
 	}
+}
+
+// cacheDirFor resolves where the cache keeps its config and storage.
+//
+// It follows the tools directory's shape and for the same reason: the cache must
+// outlive BOTH the bed and the run, so it cannot live under a state directory that
+// is created per run. careenage's own proofs set CAREENAGE_HOME to a fresh mktemp
+// directory, so anything derived from it is gone by the next run - which for a
+// cache means starting cold forever while still reporting that it started.
+//
+// CAREENAGE_CACHE overrides it, for a caller that wants a cache of its own.
+func cacheDirFor() string {
+	if v := os.Getenv("CAREENAGE_CACHE"); v != "" {
+		return v
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".careenage", "cache")
+	}
+	return filepath.Join(os.TempDir(), "careenage-cache")
 }
 
 // KubeconfigPath returns the private kubeconfig path for a bed.
