@@ -120,6 +120,25 @@ func TestRunFailsOnApplyError(t *testing.T) {
 	}
 }
 
+// An apply that finishes inside one probe interval must still be observed: a
+// fast, successful apply is not a run that saw nothing. With an interval longer
+// than the whole run, the ONLY possible sample is the one taken at the start of
+// the apply window, so a pass here means that sample happened.
+func TestRunSamplesEvenWhenApplyIsInstant(t *testing.T) {
+	obs := &fakeObserver{fn: func(int) (State, error) { return state("u1"), nil }}
+	opt := Options{Observer: obs, Interval: time.Hour, Settle: 15 * time.Millisecond, Timeout: 400 * time.Millisecond}
+	res, err := Run(context.Background(), fakePlugin{}, Env{}, opt)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Samples == 0 {
+		t.Fatal("an instant apply produced no sample, so a successful run would be RUN INVALID")
+	}
+	if !res.Settled {
+		t.Fatal("a settle must not outlast its own timeout when the interval is large")
+	}
+}
+
 func TestCompareClassifies(t *testing.T) {
 	before := State{Objects: map[string]Object{
 		"a": {APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "a", UID: "u", Generation: 1, Hash: "h"},

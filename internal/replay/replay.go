@@ -242,6 +242,7 @@ func Run(ctx context.Context, plugin Plugin, env Env, opt Options) (*Result, err
 	// Probes run continuously through the apply, so a recreation mid-change is
 	// caught even if the final state looks fine.
 	probeCtx, stopProbes := context.WithCancel(ctx)
+	defer stopProbes() // also covers the RUN INVALID return before the explicit stop below
 	probes := make(chan State, 64)
 	go func() {
 		defer close(probes)
@@ -264,13 +265,25 @@ func Run(ctx context.Context, plugin Plugin, env Env, opt Options) (*Result, err
 		}
 	}()
 
+	// Sample ONCE at the start of the apply window, before calling Apply. The
+	// prober samples through the apply, so the window must be bracketed even
+	// when the apply finishes inside a single interval: without this, a fast
+	// apply is observed zero times, and zero samples is RUN INVALID - a
+	// successful run would read as one that saw nothing. A sample the observer
+	// cannot take is RUN INVALID too, never a pass.
+	first, err := opt.Observer.Observe(ctx)
+	if err != nil {
+		return res, exitcode.Invalidf("replay %s: the first probe could not read the state (RUN INVALID): %v", plugin.Name(), err)
+	}
+
 	env.logf("replay %s: apply %s over %s", plugin.Name(), env.ToRef, env.FromRef)
 	applyErr := plugin.Apply(ctx, env)
-	// Give the final probe a moment, then stop.
-	time.Sleep(opt.Interval)
+	// Give the final probe a moment, then stop. Bounded, so a large probe
+	// interval cannot make this wait outlast the run's own timeout.
+	time.Sleep(boundedWait(opt.Interval, time.Second))
 	stopProbes()
 
-	var samples []State
+	samples := []State{first}
 	for st := range probes {
 		samples = append(samples, st)
 	}
@@ -342,9 +355,22 @@ func settle(ctx context.Context, opt Options, env Env) (State, error) {
 		select {
 		case <-ctx.Done():
 			return State{}, ctx.Err()
-		case <-time.After(opt.Interval):
+		case <-time.After(boundedWait(time.Until(deadline), opt.Interval)):
 		}
 	}
+}
+
+// boundedWait returns d, capped at max, and never negative. It keeps a wait
+// bounded by the run's own timeout even when a caller configures a large probe
+// interval: nothing here may block for longer than the deadline it is under.
+func boundedWait(d, max time.Duration) time.Duration {
+	if d < 0 {
+		return 0
+	}
+	if d > max {
+		return max
+	}
+	return d
 }
 
 func sortedKeys(m map[string]Object) []string {
