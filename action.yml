@@ -1,0 +1,60 @@
+# The reusable GitHub Action: a thin wrapper over the careenage CLI.
+#
+# It declares the adapter inputs, maps them to the environment the shared body
+# reads, and runs ONE command: ci/adapter.sh. It holds no other logic - no
+# conditionals, no retries of its own, no interpretation of the result. The
+# exit-code contract (0 pass, 1 fail, 2 RUN INVALID, 3 transient, 4 refused) is
+# enforced in the shared body, so the GitHub Action and the GitLab CI component
+# cannot drift apart. test/integration/milestone7.sh checks exactly that.
+name: careenage
+description: >-
+  Run a careenage command against a local replica of a production platform, and
+  fail the job on its exit code. A thin wrapper over the careenage CLI.
+author: careenage
+branding:
+  icon: anchor
+  color: blue
+
+inputs:
+  command:
+    description: The careenage command words, e.g. "bed up", "verify", "bed down".
+    required: true
+  config:
+    description: Path to the org config file.
+    required: true
+  name:
+    description: Bed name.
+    required: true
+  bed:
+    description: Path to the declarative bed spec (bed up).
+    required: false
+  state_dir:
+    description: State directory; default CAREENAGE_HOME or ~/.careenage.
+    required: false
+  args:
+    description: Extra CLI flags, appended verbatim.
+    required: false
+  binary:
+    description: Path to a prebuilt careenage binary; default is to build this repo.
+    required: false
+
+outputs:
+  exit_code:
+    description: >-
+      The careenage exit code (0 pass, 1 fail, 2 baseline/RUN INVALID,
+      3 transient, 4 refused).
+    value: ${{ steps.adapter.outputs.exit_code }}
+
+runs:
+  using: composite
+  steps:
+    - id: adapter
+      shell: sh
+      env:
+        CAREENAGE_BIN: ${{ inputs.binary }}
+        CAREENAGE_CONFIG: ${{ inputs.config }}
+        CAREENAGE_NAME: ${{ inputs.name }}
+        CAREENAGE_BED: ${{ inputs.bed }}
+        CAREENAGE_STATE_DIR: ${{ inputs.state_dir }}
+        CAREENAGE_ARGS: ${{ inputs.args }}
+      run: '${{ github.action_path }}/ci/adapter.sh ${{ inputs.command }}'

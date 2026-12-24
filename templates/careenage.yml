@@ -1,0 +1,63 @@
+# The reusable GitLab CI component: a thin wrapper over the careenage CLI.
+#
+# It declares the same adapter inputs as the GitHub Action, maps them to the
+# environment the shared body reads, and runs ONE command: ci/adapter.sh. It
+# holds no other logic - no rules, no retries of its own, no interpretation of
+# the result. The exit-code contract is enforced in the shared body, so this
+# component and the GitHub Action cannot drift apart.
+# test/integration/milestone7.sh checks exactly that.
+#
+# Use it as:
+#   include:
+#     - component: $CI_SERVER_FQDN/<project-path>/careenage@<ref>
+#       inputs:
+#         command: bed up
+#         config: configs/example-org.yaml
+#         bed: configs/example-bed.yaml
+#         name: bed1
+spec:
+  inputs:
+    stage:
+      description: The stage to add the job to.
+      default: test
+    command:
+      description: >-
+        The careenage command words, e.g. "bed up", "verify", "bed down".
+    config:
+      description: Path to the org config file.
+    name:
+      description: Bed name.
+    bed:
+      description: Path to the declarative bed spec (bed up).
+      default: ""
+    state_dir:
+      description: State directory; default CAREENAGE_HOME or ~/.careenage.
+      default: ""
+    args:
+      description: Extra CLI flags, appended verbatim.
+      default: ""
+    binary:
+      description: Path to a prebuilt careenage binary; default is to build this repo.
+      default: ""
+---
+
+"careenage:$[[ inputs.name ]]":
+  stage: $[[ inputs.stage ]]
+  # docker-in-docker is a first-class mode: a runner that provides a Docker
+  # daemon (a dind service, or a shell runner with Docker) can bring up a bed.
+  script:
+    - ci/adapter.sh $[[ inputs.command ]]
+  variables:
+    CAREENAGE_BIN: $[[ inputs.binary ]]
+    CAREENAGE_CONFIG: $[[ inputs.config ]]
+    CAREENAGE_NAME: $[[ inputs.name ]]
+    CAREENAGE_BED: $[[ inputs.bed ]]
+    CAREENAGE_STATE_DIR: $[[ inputs.state_dir ]]
+    CAREENAGE_ARGS: $[[ inputs.args ]]
+    # The adapter writes its exit code here, so a caller can read it as a dotenv
+    # report rather than parsing logs.
+    CI_ADAPTER_DOTENV: careenage.env
+  artifacts:
+    when: always
+    reports:
+      dotenv: careenage.env
