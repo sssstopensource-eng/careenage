@@ -1,7 +1,7 @@
 # HANDOFF — careenage
 
 Entry point for a new session. Read this first, then `goal.md` (the authoritative
-spec), then start milestone 6.
+spec), then start milestone 7.
 
 ## What this is
 
@@ -20,37 +20,67 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1, 2, 3, 4 and 5 are complete and proven green** (see `## Proofs`), and
-all of it is merged: `main` on both remotes is at `ac4e4bd` and carries milestones
-1–5.
+Milestones **1, 2, 3, 4, 5 and 6 are complete and proven green** (see `## Proofs`),
+and all of it is merged: `main` on both remotes carries milestones 1–5, and
+milestone 6 lands on top.
 
 Next work goes on a new branch off `main` and lands via PR.
 
-## Next: milestone 6 (from goal.md)
+## Next: milestone 7 (from goal.md)
 
-> **KWOK topology.** Mixed kind and KWOK beds reproduce a declared node topology.
-> A scheduling or rollout check depends on that topology and passes only with it.
+> **CI adapters and docs.** Provide a GitHub Action and a GitLab CI component,
+> both passing the shared adapter conformance test, a getting-started guide that
+> works from a fresh clone in under 15 minutes, a design doc covering why each
+> principle exists, and a known-limits page.
 
 What that means in this tree:
 
-- A bed spec may declare `kwok` nodes (they are refused at load time today, in
-  `internal/bedspec`, rather than silently ignored). KWOK simulates nodes cheaply,
-  so a bed can declare a production-sized topology without the Docker memory a
-  real node would cost.
-- `internal/substrate` (kind) gains KWOK node materialisation: KWOK nodes are
-  simulated `Node` objects, not containers, so the topology is declared in the
-  bed spec and applied.
-- A scheduling or rollout check that DEPENDS on the topology (a rollout that needs
-  the node count or a zone spread) must pass only WITH the topology, and fail
-  without it - that negative control is the milestone.
+- A reusable **GitHub Action** and a **GitLab CI component**, both thin wrappers
+  over the same CLI and its exit codes, with **no logic of their own** (goal.md,
+  decision 7).
+- **One shared conformance test** that runs each adapter against a fixture bed,
+  so the two cannot drift apart. The CLI's exit codes are the contract
+  (`internal/exitcode`); the adapters must translate them without inventing
+  their own.
+- A **getting-started guide** that works from a fresh clone in under 15 minutes
+  (the example org config + `configs/example-bed.yaml` is the intended path), a
+  **design doc** covering why each principle exists (`docs/DESIGN.md` already
+  does much of this), and a **known-limits page** (`docs/KNOWN-LIMITS.md`
+  exists).
+- Running in **docker-in-docker on CI runners is a first-class mode** (goal.md),
+  so an adapter must be able to bring up a bed on a runner, not just locally.
 
-Reuse what exists rather than inventing a second mechanism:
+## What milestone 6 added
 
-- `internal/replay` already compares observed state by UID/generation/hash and
-  already runs probes with a bounded settle, so a topology check is a plugin, not
-  a new harness.
-- `internal/substrate` is the seam every guard is written against; KWOK is a
-  second way to make nodes, not a second substrate.
+- `internal/bedspec` — a bed may declare `role: kwok` nodes (zones and taints
+  like any other node). They are no longer refused at load time. A bed that
+  declares ONLY simulated nodes is still refused (no worker).
+- `internal/substrate` — a third node role, `RoleKWOK`, plus the `AddNodes`
+  method: a simulated node is a `Node` OBJECT, not a container, so the substrate
+  materialises it inside the cluster (idempotently), labelled with the declared
+  zone and `careenage.io/node-type: kwok`, and waits, bounded, for it to be
+  Ready. `Identity` now reads the node list from the API SERVER (so simulated
+  nodes are included in the guard's node set).
+- `internal/addons` — a `kwok` installer (the controller chart + the
+  `stage-fast` chart, both pinned at `KWOKChartVersion`, `hostNetwork=true` for
+  kind). The controller alone does nothing without the stage policies.
+- `internal/bed` — the lifecycle installs the KWOK controller automatically
+  whenever a bed declares simulated nodes (deduped, so listing it as an add-on
+  is harmless), materialises the nodes, then re-reads and re-saves the identity
+  so the node set is final.
+- `internal/replay` — a `topology` plugin: a rollout that spreads one pod per
+  zone and REQUIRES that many eligible zones (`minDomains`), reading the zones
+  and the pod placement from the live cluster in its assertions. The same
+  rollout on a bed without the simulated zone cannot place its last replica.
+- The replay framework: probes now take **one sample before the apply** (a fast
+  apply is no longer "saw nothing"), and the settle's wait is bounded by the
+  run's own timeout (a large `--interval` can no longer make a settle block past
+  its deadline).
+- `cmd/careenage` — `--replay topology`; the calibration pin set gained
+  `kwok_chart`, and three new registry claims (27 → 30).
+- `configs/kwok-bed.yaml` — the example mixed kind + KWOK bed.
+- `test/replay/topology/` — the rollout declaration the topology replay reads.
+- `test/integration/milestone6.sh` — the proof.
 
 ## What milestone 5 added
 
@@ -118,9 +148,9 @@ internal/bedspec          declarative bed spec (topology only)
 internal/scrub            env scrubbing for every child process
 internal/guard            run identity + four-point pre-write check
 internal/execx            the one guarded kubectl/helm path (+ ReadOnly for real contexts)
-internal/substrate        Substrate interface (+ kind implementation)
+internal/substrate        Substrate interface (+ kind implementation, incl. KWOK nodes)
 internal/emulator         emulator seam (+ floci implementation, IAM provisioning)
-internal/addons           ACK + kro + Gatekeeper installers
+internal/addons           ACK + kro + Gatekeeper + KWOK installers
 internal/policy           rule set, engine translations, value grid, backstop, verify
 internal/fidelity         fidelity registry: schema, lint, calibration, CRD hashing
 internal/snapshot         environment snapshot (read-only capture) + the drift check
@@ -131,6 +161,7 @@ internal/bed              bed lifecycle (incl. the policy layer install)
 configs/example-org.yaml  example org config (fictional "acme")
 configs/example-bed.yaml  example bed spec (milestones 1-2)
 configs/policy-bed.yaml   bed with the admission-policy layer
+configs/kwok-bed.yaml     a mixed kind + KWOK bed (declared node topology)
 fidelity/schema.json      the registry's contract
 fidelity/registry.yaml    what the replica claims, and what each claim is worth
 snapshot/schema.json      the snapshot manifest's contract
@@ -138,6 +169,7 @@ snapshot/example-manifest.yaml  an example committed snapshot
 snapshot/drift-allowlist.yaml   accepted drift, each entry with a reason
 test/chainsaw/policy      declarative assertions run against a live bed
 test/replay               the reference replay's chart, config and tf fixture
+test/replay/topology      the topology rollout's declaration (milestone 6)
 test/integration/*.sh     milestone proofs
 docs/DESIGN.md            why each principle exists
 docs/KNOWN-LIMITS.md      what the replica does not reproduce
@@ -157,6 +189,7 @@ bash test/integration/milestone2.sh                 # ~10 min
 bash test/integration/milestone3.sh                 # ~12 min
 bash test/integration/milestone4.sh                 # ~6 min
 bash test/integration/milestone5.sh                 # ~10 min
+bash test/integration/milestone6.sh                 # ~10 min
 ```
 
 Each prints `MILESTONE n PROOF: GREEN` and exits 0, and each ends by destroying
@@ -190,6 +223,13 @@ they are not.
 ./careenage replay list
 ./careenage replay run --config configs/example-org.yaml --name bed5 \
   --infra /path/to/infra --from REF_A --to REF_B --replay helm
+
+# The topology replay: a rollout that depends on the cluster's node topology. It
+# reads the zones from the live cluster, so it passes only with the declared
+# topology (see configs/kwok-bed.yaml) and fails without it.
+./careenage bed up --config configs/example-org.yaml --bed configs/kwok-bed.yaml --name bed6
+./careenage replay run --config configs/example-org.yaml --name bed6 \
+  --infra /path/to/infra --from REF_A --to REF_B --replay topology
 ```
 
 State (run identity, kubeconfigs, rendered objects) lives outside the repo,
@@ -198,11 +238,10 @@ default `~/.careenage`, override with `CAREENAGE_HOME`. Pinned testers live in
 
 ## Proofs
 
-All five are shell scripts; each needs Docker running and `kind`, `kubectl`,
-`helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestone 4 also uses
-`jq` and `ruby`; milestone 5 also uses `git`). They create real clusters and are
-slow.
-
+All six are shell scripts; each needs Docker running and `kind`, `kubectl`,
+`helm`, `go` on PATH (milestones 1 and 2 also use `aws`; milestones 4 and 6 also
+use `jq` and `ruby`; milestones 5 and 6 also use `git`). They create real
+clusters and are slow.
 ```sh
 test/integration/milestone1.sh   # guarded bed: verify 0; foreign-namespace write,
                                  # delete, caller --context, foreign cluster -> 4
@@ -221,6 +260,13 @@ test/integration/milestone5.sh   # a Helm replay from-ref -> to-ref over the sam
                                  # state; a values-only change -> green; a rename
                                  # (which removes the old objects) -> red (exit 1);
                                  # an unsafe Terraform ref -> refused (exit 4)
+test/integration/milestone6.sh   # a mixed kind+KWOK bed reproduces its declared
+                                 # topology (4 nodes, zones a,b,c, a Ready
+                                 # simulated node); a rollout that spreads one pod
+                                 # per zone completes and reaches a simulated
+                                 # node; the SAME rollout on a bed without the
+                                 # simulated zone cannot place its last replica
+                                 # -> red (exit 1)
 ```
 
 ## Environment prerequisites
@@ -229,6 +275,10 @@ test/integration/milestone5.sh   # a Helm replay from-ref -> to-ref over the sam
   cap is what limits concurrent beds: one bed is comfortable, two is not always.
 - Tools: `go` (1.24+), `kind`, `kubectl`, `helm`, `aws`, `git`, `jq`, `ruby`,
   `gitleaks`, `glab`.
+- **The KWOK bed needs network access to pull two charts** (`kwok` and
+  `stage-fast` from `https://kwok.sigs.k8s.io/charts/`) and the KWOK controller
+  image. A bed that declares simulated nodes installs them; a bed that does not
+  is unaffected.
 - **gitleaks is required by the pre-push hook** — install it (`brew install
   gitleaks`) or pushes are refused.
 - A global **pre-commit hook refuses commits on `main`/`master`** — always work on
@@ -398,6 +448,47 @@ Milestone 5:
 - **The reference replay uses a local chart** so the proof is deterministic. An
   upstream chart (cert-manager, Gatekeeper) is the same code path - only the chart
   reference in `replay/helm.yaml` differs.
+
+Milestone 6:
+
+- **A KWOK node is a Node object, not a container.** Do not put a `role: kwok`
+  node into the kind cluster config: kind would try to make a container for it
+  (and cost the memory the whole point is to avoid). The substrate skips kwok
+  roles in the kind config and materialises them with `AddNodes` AFTER the kube
+  cluster and the KWOK controller exist.
+- **The KWOK controller alone does nothing: the `stage-fast` policies are what
+  make a simulated node Ready.** Install BOTH charts. A controller with no stages
+  leaves every fake node NotReady, and the bounded wait in `AddNodes` then fails
+  the bring-up - which is the correct outcome, but it costs a full bed bring-up
+  to discover. `hostNetwork=true` is required in kind.
+- **The node list the guard compares against must come from the API SERVER, not
+  from kind.** `provider.ListNodes` returns only kind's container nodes, so a
+  simulated node would be invisible and the guard's node-set check would compare
+  the wrong thing. `Identity` now lists Node objects from the live API server, so
+  a simulated node that failed to materialise shows up as a mismatch.
+- **`topologySpreadConstraints` with `maxSkew: 1` does NOT require N zones.** With
+  N replicas across M<N zones it is satisfied by an uneven spread (2/1), so the
+  rollout completes without the extra zone. `minDomains: N` is what makes it
+  depend on the topology: below N eligible domains the global minimum is treated
+  as 0 and no domain may hold more than `maxSkew` pods, so the last replica stays
+  Pending.
+- **Do not derive `minDomains` from the replica count.** It lives in the pod
+  template, so a count that changes between the from-ref and the to-ref changes
+  the template, starts a rolling update (new ReplicaSet) and leaves the OLD
+  ReplicaSet's pods counted as ready - the rollout then looks complete while the
+  new pods are Pending. Make `zones` (minDomains) a fixed declaration so a
+  scale-up reuses the same ReplicaSet.
+- **A fast apply is observed ZERO times if the probes only sample on a ticker.**
+  The probe loop now takes one sample BEFORE calling Apply, so an apply that
+  finishes inside one interval is still bracketed; otherwise a fast, successful
+  apply reads as `RUN INVALID` ("saw nothing"). Related: the settle's poll wait is
+  capped by the run's own deadline, so a large `--interval` can no longer make a
+  settle block past its timeout.
+- **A registry claim can only pin what the bed has.** The KWOK bed has no policy
+  layer, so it has no backstop image; the milestone-6 claims therefore record no
+  `backstop_image` pin. They still calibrate against the POLICY bed (`bed3`),
+  which has every pin they record - so `milestone3.sh`'s `registry lint --name
+  bed3` checks them too.
 
 Known warts (small, not yet fixed):
 

@@ -558,3 +558,60 @@ checks:
             gatekeeper_chart: 3.24.0
             gator: v3.24.0
             kyverno: v1.20.0
+    - id: kwok-topology-materialised
+      claim: A bed that declares simulated (KWOK) nodes reproduces the declared node topology - the nodes exist as Ready Node objects in their declared zones, and the run identity carries exactly that node set, so the topology is declared and checked rather than assumed.
+      tag: verified
+      oracle: direct
+      positive:
+        what: A mixed kind+KWOK bed reports its declared node count, its declared zones and a Ready simulated node, read back from the live API server.
+        how: milestone6.sh reads `get nodes` from the live cluster and requires 4 nodes, zones a,b,c, and one Ready node labelled as simulated in zone c.
+      negative:
+        what: The node set comes from the API server, not from the bed spec, so a simulated node that failed to materialise is a mismatch rather than a silent pass - and a bed whose simulated node never became Ready fails its bring-up.
+        how: milestone6.sh asserts the LIVE node count and zones (not the spec's); the substrate waits, bounded, for each simulated node to be Ready and fails bed up otherwise.
+      evidence: test/integration/milestone6.sh, internal/substrate/kind/kind.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kwok_chart: 0.3.0
+            kyverno: v1.20.0
+    - id: topology-check-depends-on-topology
+      claim: A rollout that spreads one pod per zone completes only when the bed reproduces the declared node topology, and fails without it.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The rollout (a Deployment spread one pod per zone, requiring that many eligible zones) reaches all replicas on the mixed kind+KWOK bed.
+        how: milestone6.sh runs the topology replay on the kwok bed and requires exit 0.
+      negative:
+        what: The SAME rollout on a bed without the simulated zone cannot place its last replica, so the run is red (exit 1).
+        how: milestone6.sh runs the same replay against a bed with two zones and requires exit 1; internal/replay's test requires the spread check to fail short and on a duplicate zone.
+      evidence: test/integration/milestone6.sh, internal/replay/topology_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kwok_chart: 0.3.0
+            kyverno: v1.20.0
+    - id: simulated-node-takes-a-real-workload
+      claim: A real scheduled workload lands on a simulated (KWOK) node, so the simulated topology participates in scheduling rather than merely existing.
+      tag: verified
+      oracle: direct
+      positive:
+        what: The rollout's pods span all declared zones and at least one runs on a node labelled as simulated.
+        how: milestone6.sh's replay reports the spread (zones a,b,c, one on a simulated node) and the check requires a pod on a simulated node.
+      negative:
+        what: A rollout that reached every zone without a simulated node is refused - the check fails when no pod landed on one.
+        how: internal/replay's test feeds the same spread with no simulated node and requires the check to fail; a run that saw no running pod is RUN INVALID (exit 2).
+      evidence: internal/replay/topology_test.go
+      calibrated_against:
+        kubernetes_minor: "1.37"
+        pins:
+            chainsaw: v0.2.15
+            gatekeeper_chart: 3.24.0
+            gator: v3.24.0
+            kwok_chart: 0.3.0
+            kyverno: v1.20.0

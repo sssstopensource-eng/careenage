@@ -217,6 +217,12 @@ go build -o careenage ./cmd/careenage
 ./careenage policy verify --config configs/example-org.yaml --name bed3
 ./careenage registry lint --name bed3
 ./careenage bed down    --config configs/example-org.yaml --name bed3
+
+# A mixed kind + KWOK bed: real nodes where a container must run, simulated ones
+# for the rest, so the declared node topology is reproduced affordably.
+./careenage bed up --config configs/example-org.yaml --bed configs/kwok-bed.yaml --name bed6
+./careenage kubectl --config configs/example-org.yaml --name bed6 -- get nodes
+./careenage bed down --config configs/example-org.yaml --name bed6
 ```
 
 The org config holds every org-specific value; the bed spec holds topology only.
@@ -239,5 +245,5 @@ Only 0 and 1 count as proof that a check ran.
 
 - `docs/DESIGN.md` — why each principle exists.
 - `docs/KNOWN-LIMITS.md` — what the replica does not reproduce, from day one.
-- `test/integration/milestone{1,2,3,4,5}.sh` — the proofs, each with its negative
-  controls.
+- `test/integration/milestone{1,2,3,4,5,6}.sh` — the proofs, each with its
+  negative controls.

@@ -248,6 +248,38 @@ fidelity registry records for a CRD, from the same function, so a fingerprint
 taken from a real environment and one taken from a bed are directly comparable -
 which is what makes the drift check and the registry agree.
 
+## Topology: real where it matters, simulated where it does not
+
+**A bed reproduces the topology its checks depend on, and nothing more.** Some
+behaviour depends on the shape of the cluster rather than on a policy or a
+controller: a rollout that needs a zone spread, a surge that needs enough nodes.
+For those, the node topology is not decoration - it is the thing under test.
+
+**Real nodes where a container must actually run; simulated nodes where only the
+topology matters.** A worker is a kind node: a real container with a real
+kubelet. A KWOK node is a `Node` object the controller keeps Ready; it costs no
+Docker memory and runs nothing. A bed mixes them, so it can declare a
+production-sized topology (many nodes, many zones) without provisioning a
+container for each - and a check that depends on the zone spread sees the zones
+it was promised.
+
+**The controller that makes a simulated node real is not optional, so the bed
+installs it.** Declaring a `kwok` node and declaring the controller separately
+would make it easy to declare a topology that never comes up. The lifecycle
+installs the controller and its stage policies whenever a bed declares a
+simulated node, then materialises the nodes and waits, bounded, for them to be
+Ready - a bed whose simulated topology never came up is a failure, not a
+half-built bed.
+
+**A topology check reads the topology from the cluster, not from the spec.** The
+check is a replay plugin, so it reuses the framework's probes and settle. It
+applies a rollout that spreads one pod per zone and requires that many eligible
+zones; the zones come from the live node labels and the verdict from the live pod
+placement, including the requirement that at least one pod landed on a simulated
+node. The same rollout on a bed without the topology cannot place its last
+replica, which is the negative control: the check passes only with the topology
+and fails without it.
+
 ## Replay: apply ref A, then ref B, over the same state
 
 **A replay is a plugin with fixed hooks.** Every replay implements the same

@@ -101,6 +101,30 @@ ones that affect a check.
   identity - but mapping a fingerprint to an upstream release is a separate,
   manual step. The manifest's `release` field is empty until someone supplies it.
 
+## Simulated (KWOK) topology
+
+- **A simulated node is a Node object, not a container.** A bed can declare
+  `role: kwok` nodes; they are created as Node objects carrying the KWOK
+  annotation, and the KWOK controller keeps them Ready and maintains their
+  heartbeat. They cost no Docker memory, which is how a bed reproduces a
+  production-sized topology - but nothing runs on them. A pod scheduled to a
+  simulated node is faked to Running by the controller's stage rules; no
+  container, and no kubelet, is involved. A check that depends on a container
+  actually executing on that node would diverge, and none is claimed.
+- **The topology is only as real as the controller's stages.** The controller
+  alone does nothing: a `stage-fast` policy decides how a simulated node and pod
+  behave, so the bed installs both and pins the chart version. A chart bump
+  changes what a simulated node reports and is a fidelity input, recorded in the
+  registry as the `kwok_chart` pin.
+- **A simulated node's zone and taints are labels on the Node object.** They are
+  what the scheduler reads, so a topology check that depends on a zone spread
+  behaves as it would with real nodes - but the node is not schedulable-hardware,
+  only declarable.
+- **The topology spread check reads pods directly.** The replay observer watches
+  workloads and their configuration, but the topology check reads the pods'
+  placement and their nodes' zone labels from the API server, because pod
+  placement IS the thing under test.
+
 ## Replay
 
 - **The shipped reference replay uses a local chart.** A Helm replay manages one
@@ -119,6 +143,4 @@ ones that affect a check.
 
 ## Not yet built
 
-- **KWOK nodes** (milestone 6) are refused at load time rather than silently
-  ignored.
 - **The CI adapters** (milestone 7) are not built yet.
