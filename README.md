@@ -19,7 +19,7 @@ inspected and repaired before it goes back in.
 
 ## Status
 
-Milestones 1, 2, 3, 4 and 5 are complete and proven green:
+Milestones 1 through 7 are complete and proven green:
 
 1. **Guarded bed.** A declarative bed comes up (kind + floci with IAM enforcement
    on), the guards hold, and the tool refuses when pointed at a different cluster.
@@ -41,6 +41,13 @@ Milestones 1, 2, 3, 4 and 5 are complete and proven green:
    anything broke or was recreated — compared by UID, generation and content hash,
    never `resourceVersion`. Terraform refs are read with a real HCL parser and
    refused when they could reach a real cloud.
+6. **KWOK topology.** A bed mixes real kind nodes with KWOK simulated ones, so a
+   declared node topology — labels, taints, capacity, zones — is reproduced
+   affordably, and a simulated node still takes a real workload.
+7. **CI adapters.** A reusable GitHub Action and a GitLab CI component declare
+   the same inputs and both invoke ONE shared body (`ci/adapter.sh`), which
+   enforces the exit-code contract in exactly one place; `careenage ci conform`
+   fails the build when an adapter grows logic of its own.
 
 Not ready for adoption yet.
 
@@ -223,7 +230,7 @@ runner mode.
 
 ## Try it
 
-Requires Docker, Go 1.24+, `kind` and `kubectl` on PATH.
+Requires Docker, Go 1.27+, `kind` and `kubectl` on PATH.
 
 ```sh
 go build -o careenage ./cmd/careenage

@@ -89,6 +89,13 @@ kind create cluster --name "$FOREIGN" --kubeconfig "$foreign_kc" >/dev/null
 cp "$foreign_kc" "$CAREENAGE_HOME/kubeconfigs/$NAME.kubeconfig"
 expect_exit 4 "verify against foreign cluster" -- ./careenage verify --config "$ORG" --name "$NAME"
 
+# The same repointed kubeconfig must also be refused by the guarded path itself,
+# not only by the explicit `verify` step, and for READS as well as writes: the
+# guard re-asserts the run identity before every command it issues, so a read of
+# a cluster that is not this run's is a refusal, not a silent read.
+expect_exit 4 "read through a repointed kubeconfig" -- \
+  ./careenage kubectl --config "$ORG" --name "$NAME" -- get nodes
+
 if [ "$fail" -ne 0 ]; then
   echo "MILESTONE 1 PROOF: RED"
   exit 1

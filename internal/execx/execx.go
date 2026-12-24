@@ -2,10 +2,11 @@
 // (kubectl, helm, terraform, chainsaw) is invoked.
 //
 // The wrapper owns the target: it injects --kubeconfig and --context itself and
-// refuses any caller-supplied --context, --kubeconfig, --server, --token or
-// --as. It scrubs the environment so no child can reach a real cloud account or
-// cluster, and it enforces a verb allowlist so a tool cannot delete inside a
-// cluster.
+// refuses any caller-supplied targeting flag, or any flag that weakens TLS. It
+// scrubs the environment so no child can reach a real cloud account or cluster,
+// it enforces a verb allowlist so a tool cannot delete inside a cluster, and it
+// re-asserts the run identity against the live cluster before every invocation,
+// reads included — so a kubeconfig swapped mid-run cannot read a real cluster.
 package execx
 
 import (
@@ -26,6 +27,15 @@ var forbidden = []string{
 	"--cluster", "--user", "--client-certificate", "--client-key",
 	// helm's targeting flags
 	"--kube-context", "--kube-apiserver", "--kube-token", "--kube-as-user", "--kube-as-group",
+	// Flags that weaken or move the trust anchor, which no caller may do: the
+	// guard owns the TLS policy as well as the target. kubectl and helm spell
+	// them differently, so both spellings are here.
+	"--insecure-skip-tls-verify", "--kube-insecure-skip-tls-verify",
+	"--tls-server-name", "--kube-tls-server-name",
+	"--certificate-authority", "--kube-ca-file",
+	// --proxy-url routes the connection through a caller-chosen proxy, which is
+	// a way to reach a host the loopback/CI-host check would have refused.
+	"--proxy-url",
 }
 
 // defaultVerbs is the verb allowlist for kubectl. It excludes delete: a clean
@@ -55,6 +65,18 @@ var forbiddenResources = map[string]bool{
 // Ownership reports whether a namespace is owned by the current run.
 type Ownership interface {
 	Owns(ctx context.Context, namespace string) (bool, error)
+}
+
+// LiveCheck re-asserts the run's identity against the LIVE cluster. The guard
+// runs it before every invocation, reads included, and its error is expected to
+// carry Refused (exit 4).
+//
+// It exists because the identity is what makes a run unable to be repointed at a
+// real cluster, and "cannot" has to hold where the command is issued. A separate
+// `verify` command proves the identity once; it cannot stop the next read of a
+// kubeconfig that was swapped after it ran.
+type LiveCheck interface {
+	Check(ctx context.Context) error
 }
 
 // isWrite reports whether an invocation mutates cluster state and therefore must
@@ -101,6 +123,10 @@ type Guard struct {
 	context     string
 	verbs       map[string]bool
 	ownership   Ownership
+	// live re-asserts the run identity against the live cluster before every
+	// invocation. Nil means no check runs: a read-only guard (a real context)
+	// never has one, because a real cluster has no run identity to check.
+	live LiveCheck
 	// readOnly marks a guard pointed at a real context: it admits reads only
 	// and refuses the sensitive resources the snapshot must never touch.
 	readOnly bool
@@ -129,6 +155,9 @@ func (g *Guard) ReadOnly() *Guard {
 	cp := *g
 	cp.verbs = readOnlyVerbs
 	cp.ownership = nil
+	// A real context carries no run identity, so there is nothing to re-assert:
+	// the live check belongs to the bed path only.
+	cp.live = nil
 	cp.readOnly = true
 	return &cp
 }
@@ -140,6 +169,14 @@ func (g *Guard) WithOwnership(o Ownership) *Guard {
 	return g
 }
 
+// WithLiveCheck attaches the live identity check, which the guard runs before
+// every invocation it issues, reads included. The bed lifecycle always attaches
+// one; a guard without one enforces the argument rules alone.
+func (g *Guard) WithLiveCheck(l LiveCheck) *Guard {
+	g.live = l
+	return g
+}
+
 // Kubeconfig returns the private kubeconfig path the guard injects.
 func (g *Guard) Kubeconfig() string { return g.kubeconfig }
 
@@ -147,6 +184,9 @@ func (g *Guard) Kubeconfig() string { return g.kubeconfig }
 // the caller's argument list, verb first.
 func (g *Guard) Kubectl(ctx context.Context, args ...string) ([]byte, error) {
 	if err := g.check(args); err != nil {
+		return nil, err
+	}
+	if err := g.checkLive(ctx); err != nil {
 		return nil, err
 	}
 	if err := g.checkOwnership(ctx, args); err != nil {
@@ -180,10 +220,27 @@ func (g *Guard) checkOwnership(ctx context.Context, args []string) error {
 	return nil
 }
 
+// checkLive re-asserts the run's identity against the live cluster, when one is
+// attached. It runs after the purely local refusals, so a refused argument list
+// costs no API call, and before the command is issued, so a run whose identity
+// does not hold cannot read or write anything at all.
+func (g *Guard) checkLive(ctx context.Context) error {
+	if g.live == nil {
+		return nil
+	}
+	if err := g.live.Check(ctx); err != nil {
+		return fmt.Errorf("live identity check: %w", err)
+	}
+	return nil
+}
+
 // Helm runs helm with the guard's own targeting flags prepended. helm's target
 // flags are passed through the same refusal check.
 func (g *Guard) Helm(ctx context.Context, args ...string) ([]byte, error) {
 	if err := g.checkForbidden(args); err != nil {
+		return nil, err
+	}
+	if err := g.checkLive(ctx); err != nil {
 		return nil, err
 	}
 	full := append(g.helmTargetingFlags(), args...)

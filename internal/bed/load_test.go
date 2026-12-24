@@ -16,6 +16,11 @@ import (
 type fakeSubstrate struct {
 	dir    string
 	exists bool
+	// identity is what Identity returns: the live facts the four-point check
+	// reads. The zero value is a cluster with nothing in it, which every check
+	// refuses.
+	identity substrate.Identity
+	err      error
 }
 
 func (f *fakeSubstrate) Create(context.Context, substrate.Spec) (substrate.Identity, error) {
@@ -26,7 +31,7 @@ func (f *fakeSubstrate) KubeconfigPath(_ context.Context, name string) (string, 
 	return f.dir + "/" + name + ".kubeconfig", nil
 }
 func (f *fakeSubstrate) Identity(context.Context, string) (substrate.Identity, error) {
-	return substrate.Identity{}, nil
+	return f.identity, f.err
 }
 func (f *fakeSubstrate) LoadImage(context.Context, string, string) error { return nil }
 func (f *fakeSubstrate) AddNodes(context.Context, string, []substrate.Node) error {
@@ -106,5 +111,61 @@ func TestLoadRefusesUnusableKubeconfig(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "kubeconfig") {
 		t.Fatalf("message %q does not name the kubeconfig", err)
+	}
+}
+
+// The live check is what the guard runs before every command, so a cluster that
+// is not this run's must be refused even when the command is a read.
+func TestIdentityCheckAcceptsItsOwnClusterAndRefusesOthers(t *testing.T) {
+	id, err := guard.New("bed1", "1.37", "platform.acme.example/run-id", []string{"bed1-control-plane"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := substrate.Identity{
+		ServerURL: "https://127.0.0.1:44443",
+		Nodes:     []string{"bed1-control-plane"},
+		Minor:     "1.37",
+	}
+
+	cases := map[string]struct {
+		live  substrate.Identity
+		runID string
+	}{
+		"a second cluster of the same shape, another run id": {live: mine, runID: "00000000000000000000000000000000"},
+		"a real cluster: another node set, another host": {
+			live:  substrate.Identity{ServerURL: "https://10.0.0.5:6443", Nodes: []string{"ip-10-0-0-5"}, Minor: "1.37"},
+			runID: id.RunID,
+		},
+		"a cluster that carries no run id": {live: mine, runID: ""},
+		"a cluster at another minor": {
+			live:  substrate.Identity{ServerURL: mine.ServerURL, Nodes: mine.Nodes, Minor: "1.30"},
+			runID: id.RunID,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			check := identityCheck{
+				sub:      &fakeSubstrate{identity: tc.live},
+				identity: id,
+				bedName:  "bed1",
+				runID:    func(context.Context) (string, error) { return tc.runID, nil },
+			}
+			err := check.Check(context.Background())
+			if got := exitcode.CodeOf(err); got != exitcode.Refused {
+				t.Fatalf("exit code = %v, want Refused(4): %v", got, err)
+			}
+		})
+	}
+
+	// The bed's own cluster passes, so the refusals above mean something: a
+	// check that refused everything would satisfy them too.
+	ok := identityCheck{
+		sub:      &fakeSubstrate{identity: mine},
+		identity: id,
+		bedName:  "bed1",
+		runID:    func(context.Context) (string, error) { return id.RunID, nil },
+	}
+	if err := ok.Check(context.Background()); err != nil {
+		t.Fatalf("the bed's own cluster must pass: %v", err)
 	}
 }

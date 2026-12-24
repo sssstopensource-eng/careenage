@@ -1,55 +1,141 @@
 # careenage's own CI.
 #
-# The project's CI runs on GitHub (goal.md, decision 7). It is deliberately thin:
-# it runs the same CLI the adapters run, and the bed-dependent steps go through
-# the reusable Action in this repo (uses: ./) rather than re-implementing the
-# command line here. A CI job that grew its own copy of the command line would
-# be a third mechanism, and it would drift.
+# One rule governs this file: everything the project claims is proven in CI, not
+# on the author's laptop. A proof that only ever runs locally is a proof that rots
+# silently, so all seven milestone proofs run here, one job each.
 #
-# `verify` needs no Docker. `bed` brings up a real cluster, so it is slower and
-# runs after verify.
+#   verify   - no cluster: gofmt, build, vet, unit tests, a vulnerability scan,
+#              the adapters' conformance and the registry lint. Every push and
+#              pull request.
+#   proofs   - the seven milestone proofs, in parallel, on push and nightly.
+#              Each creates real clusters with Docker, so they are slow; each has
+#              its own timeout and uploads its log as an artifact.
+#   adapters - the shipped GitHub Action, dogfooded on a real runner: the example
+#              bed comes up, is verified and is torn down through `uses: ./`, which
+#              is the path an adopter takes.
+#
+# Actions are pinned by commit SHA with the tag in a trailing comment, because a
+# tag can be moved and a SHA cannot.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  # The proofs are too slow to gate every pull request on, and too valuable to run
+  # only when someone remembers: nightly, on the default branch.
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "these files are not gofmt-clean:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: the module file is tidy
+        # `go mod tidy -diff` writes nothing and fails when go.mod or go.sum would
+        # change, so a dependency edit that was never tidied cannot land. (It also
+        # catches a direct dependency recorded as indirect, which this repo had.)
+        run: go mod tidy -diff
       - name: build, vet and unit-test
         run: |
           go build ./...
           go vet ./...
           go test ./...
+      - name: no vulnerability reachable from careenage's own code
+        # govulncheck fails when a vulnerability is REACHABLE, which is the only
+        # version of this check worth gating on: an unreachable advisory somewhere
+        # in the dependency tree is not a reason to block a pull request.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: the adapters conform to one shared body
         run: go run ./cmd/careenage ci conform
       - name: the fidelity registry satisfies its schema and lint
         run: go run ./cmd/careenage registry lint
 
-  bed:
+  proofs:
     runs-on: ubuntu-latest
     needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        milestone: [1, 2, 3, 4, 5, 6, 7]
+    name: proof ${{ matrix.milestone }}
+    # The slowest proof brings up a cluster plus several controllers (milestone 2)
+    # or two clusters (milestones 4 and 6). 45 minutes is a ceiling that fails the
+    # job rather than hanging it.
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
       - name: install kind
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@0b5c88445f37b7e12a2ce1ecca7805b9046a74db # v1
         with:
           install_only: true
+      - name: what this runner has
+        # Docker is required by every proof, so this step fails if it is absent.
+        # The rest are printed rather than asserted: the proofs that need them say
+        # so when they fail, and printing them makes that failure readable.
+        run: |
+          docker version --format 'docker server {{.Server.Version}}'
+          kubectl version --client
+          helm version --short || true
+          aws --version || true
+          jq --version || true
+          ruby --version || true
+          git --version
+      - name: the proof
+        # pipefail so the proof's exit code survives the tee that captures its log.
+        run: |
+          set -o pipefail
+          bash test/integration/milestone${{ matrix.milestone }}.sh 2>&1 \
+            | tee "$RUNNER_TEMP/proof-${{ matrix.milestone }}.log"
+      - name: keep the proof's log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proof-${{ matrix.milestone }}-log
+          path: ${{ runner.temp }}/proof-${{ matrix.milestone }}.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  adapters:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: install kind
+        uses: helm/kind-action@0b5c88445f37b7e12a2ce1ecca7805b9046a74db # v1
+        with:
+          install_only: true
+      # The shared body builds the CLI from this tree, so the Action exercises the
+      # source it checked out rather than a binary left behind in the workspace.
       - name: bring up the example bed through the adapter
         uses: ./
         with:
@@ -70,5 +156,3 @@ jobs:
           command: bed down
           config: configs/example-org.yaml
           name: bed1
-      - name: the guarded-bed proof, with its negative controls
-        run: bash test/integration/milestone1.sh

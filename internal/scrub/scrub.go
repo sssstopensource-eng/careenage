@@ -16,8 +16,21 @@ import (
 
 // prefixes are dropped outright. AWS_* would let the SDK find real credentials
 // or a real endpoint; KUBE* and HELM_KUBE* could repoint kubectl/helm at a real
-// cluster; TF_VAR_* could feed real cloud credentials into Terraform.
-var prefixes = []string{"AWS_", "KUBE", "HELM_KUBE", "TF_VAR_"}
+// cluster; TF_VAR_* could feed real cloud credentials into Terraform. GOOGLE_,
+// AZURE_, ARM_ and VAULT_ are the same hazard for every other cloud and secret
+// store a child process might read.
+//
+// DOCKER_CONTEXT is dropped because a docker context silently redirects docker
+// to another daemon (often a remote one), which would move where a bed is
+// created. DOCKER_HOST and its TLS companions are deliberately NOT dropped:
+// docker-in-docker CI runners set them to point at their own local daemon, and a
+// bed created on a genuinely remote daemon is still caught by the guard's
+// loopback check.
+var prefixes = []string{
+	"AWS_", "KUBE", "HELM_KUBE", "TF_VAR_",
+	"GOOGLE_", "AZURE_", "ARM_", "VAULT_",
+	"DOCKER_CONTEXT",
+}
 
 // Env returns a scrubbed copy of env (a slice of "KEY=VALUE"), with dangerous
 // variables removed and the AWS file pointers forced to /dev/null.

@@ -26,7 +26,7 @@ checks:
         how: milestone1.sh runs the verify command, which reads the id back from the live cluster and exits 0.
       negative:
         what: A run pointed at a cluster with a different run id refuses instead of writing.
-        how: milestone1.sh creates a second kind cluster, points the tool at it, and requires exit 4.
+        how: milestone1.sh creates a second kind cluster, points the tool at it, and requires exit 4 from both the explicit `verify` command and the guarded path itself (a READ through the repointed kubeconfig), so the refusal is structural rather than a step someone remembers to run.
       evidence: test/integration/milestone1.sh
       calibrated_against:
         kubernetes_minor: "1.37"

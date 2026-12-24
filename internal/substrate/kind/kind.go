@@ -30,6 +30,12 @@ import (
 	"github.com/forrestthomas/careenage/internal/substrate"
 )
 
+// createReadyTimeout bounds kind's own wait-for-ready. kind accepts 0 as "wait
+// forever", which would break the rule that every wait is bounded: a provision
+// that never becomes ready must fail, not block. Ten minutes is far above a cold
+// `kind create` on a CI runner.
+const createReadyTimeout = 10 * time.Minute
+
 // kindNetwork is the docker network kind attaches nodes to. A local registry
 // attached to it is reachable from the nodes by container name.
 const kindNetwork = "kind"
@@ -102,7 +108,7 @@ func (s *Substrate) Create(ctx context.Context, spec substrate.Spec) (substrate.
 		cluster.CreateWithV1Alpha4Config(cfg),
 		cluster.CreateWithNodeImage(image),
 		cluster.CreateWithKubeconfigPath(kcPath),
-		cluster.CreateWithWaitForReady(0), // wait until ready with no timeout cap
+		cluster.CreateWithWaitForReady(createReadyTimeout),
 	)
 	if err != nil {
 		return substrate.Identity{}, fmt.Errorf("kind create %s: %w", spec.Name, err)

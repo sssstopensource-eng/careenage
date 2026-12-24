@@ -86,6 +86,9 @@ type Bed struct {
 	clientset      *kubernetes.Clientset
 	identityPath   string
 	allowedHosts   []string
+	// live is the four-point check the guard re-runs before every command it
+	// issues. Verify runs the same check explicitly.
+	live identityCheck
 	// backstopImageID is the digest of the fail-closed webhook's image, empty
 	// when the bed installs no backstop.
 	backstopImageID string
@@ -187,7 +190,10 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		}
 	}
 
-	guard := execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID})
+	live := newIdentityCheck(sub, cs, identity, cfg.Name, cfg.AllowedHosts)
+	guard := execx.New(kcPath, "kind-"+cfg.Name).
+		WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID}).
+		WithLiveCheck(live)
 	// The add-ons to install, plus the simulated-node controller when the bed
 	// declares simulated nodes. The controller is not something the author
 	// lists: without it the declared topology would never come up, so the
@@ -244,6 +250,7 @@ func Up(ctx context.Context, cfg Config) (b *Bed, retErr error) {
 		clientset:      cs,
 		identityPath:   identityPath,
 		allowedHosts:   cfg.AllowedHosts,
+		live:           live,
 	}
 	if err := installPolicy(ctx, cfg, bed); err != nil {
 		return nil, err
@@ -299,16 +306,20 @@ func Load(ctx context.Context, cfg Config) (*Bed, error) {
 	if err != nil {
 		return nil, err
 	}
+	live := newIdentityCheck(sub, cs, identity, cfg.Name, cfg.AllowedHosts)
 	return &Bed{
-		Name:           cfg.Name,
-		Identity:       identity,
-		Emulator:       floci.New(cfg.Name, port, cfg.AccountID, cfg.Region, cfg.EmulatorImage),
-		Guard:          execx.New(kcPath, "kind-"+cfg.Name).WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID}),
+		Name:     cfg.Name,
+		Identity: identity,
+		Emulator: floci.New(cfg.Name, port, cfg.AccountID, cfg.Region, cfg.EmulatorImage),
+		Guard: execx.New(kcPath, "kind-"+cfg.Name).
+			WithOwnership(namespaceOwnership{cs: cs, labelKey: identity.LabelKey, runID: identity.RunID}).
+			WithLiveCheck(live),
 		substrate:      sub,
 		kubeconfigPath: kcPath,
 		clientset:      cs,
 		identityPath:   identityPath,
 		allowedHosts:   cfg.AllowedHosts,
+		live:           live,
 	}, nil
 }
 
@@ -331,23 +342,62 @@ func (o namespaceOwnership) Owns(ctx context.Context, namespace string) (bool, e
 	return ns.Labels[o.labelKey] == o.runID, nil
 }
 
-// Verify runs the four-point guard against the live cluster. It returns a
-// Refused error (exit 4) if any check fails.
-func (b *Bed) Verify(ctx context.Context) error {
-	id, err := b.substrate.Identity(ctx, b.Name)
+// identityCheck re-asserts the four-point guard against the live cluster. The
+// guard runs it before every kubectl and helm invocation, so a run that has been
+// repointed, or whose bed was replaced by a same-named cluster, is refused when
+// the command is issued rather than only when `verify` happens to run.
+//
+// The four facts come from two places: the substrate knows the server URL, the
+// node set and the server minor; the API server itself holds the run ID.
+type identityCheck struct {
+	sub          substrate.Substrate
+	identity     *guard.Identity
+	bedName      string
+	allowedHosts []string
+	// runID reads the run ID back from the live cluster. It is a field rather
+	// than a call so a test can stand in for the API server.
+	runID func(ctx context.Context) (string, error)
+}
+
+// newIdentityCheck wires the live four-point check for a bed.
+func newIdentityCheck(sub substrate.Substrate, cs *kubernetes.Clientset, identity *guard.Identity, bedName string, allowedHosts []string) identityCheck {
+	return identityCheck{
+		sub:          sub,
+		identity:     identity,
+		bedName:      bedName,
+		allowedHosts: allowedHosts,
+		runID: func(ctx context.Context) (string, error) {
+			return readRunID(ctx, cs, identity.LabelKey)
+		},
+	}
+}
+
+// Check gathers the live facts and runs the four-point check.
+func (c identityCheck) Check(ctx context.Context) error {
+	id, err := c.sub.Identity(ctx, c.bedName)
 	if err != nil {
 		return err
 	}
-	runID, err := readRunID(ctx, b.clientset, b.Identity.LabelKey)
+	runID, err := c.runID(ctx)
 	if err != nil {
 		return err
 	}
-	return b.Identity.Verify(guard.Facts{
+	return c.identity.Verify(guard.Facts{
 		ServerURL: id.ServerURL,
 		Nodes:     id.Nodes,
 		Minor:     id.Minor,
 		RunID:     runID,
-	}, b.allowedHosts)
+	}, c.allowedHosts)
+}
+
+// Verify runs the four-point guard against the live cluster and returns a
+// Refused error (exit 4) if any check fails.
+//
+// The guard runs the identical check before every command it issues; this
+// command remains because a named step in CI is worth having, and because its
+// output is what a caller reads when the identity is in question.
+func (b *Bed) Verify(ctx context.Context) error {
+	return b.live.Check(ctx)
 }
 
 // Minor reads the live API server's minor, which is what a calibration records:

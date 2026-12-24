@@ -21,6 +21,34 @@ func TestRefusesCallerSuppliedTargetingFlags(t *testing.T) {
 	}
 }
 
+// The guard owns the TLS policy too: a caller may not disable verification,
+// retarget the trust anchor or route the connection through its own proxy.
+func TestRefusesFlagsThatWeakenTLS(t *testing.T) {
+	g := New("/tmp/kubeconfig", "kind-bed1")
+	for _, arg := range []string{
+		"--insecure-skip-tls-verify", "--insecure-skip-tls-verify=true",
+		"--tls-server-name", "--tls-server-name=evil.example",
+		"--certificate-authority=/etc/ca.crt",
+		"--kube-insecure-skip-tls-verify", "--kube-tls-server-name=evil.example",
+		"--kube-ca-file", "--kube-ca-file=/etc/ca.crt",
+		"--proxy-url=http://proxy.example:8080",
+	} {
+		err := g.checkForbidden([]string{"get", "pods", arg})
+		var ec *exitcode.Error
+		if !errors.As(err, &ec) || ec.Code != exitcode.Refused {
+			t.Errorf("flag %q: expected Refused, got %v", arg, err)
+		}
+	}
+
+	// The same check is what the helm path runs, so a helm caller cannot
+	// disable verification either.
+	err := g.checkForbidden([]string{"install", "x", "./chart", "--kube-insecure-skip-tls-verify"})
+	var ec *exitcode.Error
+	if !errors.As(err, &ec) || ec.Code != exitcode.Refused {
+		t.Errorf("helm flag: expected Refused, got %v", err)
+	}
+}
+
 func TestVerbAllowlistExcludesDelete(t *testing.T) {
 	g := New("/tmp/kubeconfig", "kind-bed1")
 	for _, verb := range []string{"get", "apply", "rollout", "logs"} {

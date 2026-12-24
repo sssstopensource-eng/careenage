@@ -14,13 +14,22 @@ func TestEnvDropsDangerousAndForcesFiles(t *testing.T) {
 		"KUBE_EDITOR=vim",
 		"HELM_KUBECONTEXT=prod",
 		"TF_VAR_aws_key=xyz",
+		"GOOGLE_APPLICATION_CREDENTIALS=/home/u/gcp.json",
+		"AZURE_CLIENT_SECRET=azsecret",
+		"ARM_CLIENT_SECRET=armsecret",
+		"VAULT_TOKEN=hvs.realtoken",
+		"DOCKER_CONTEXT=remote-prod",
 		"PATH=/usr/bin",
 		"HOME=/home/u",
 	}
 	got := Env(in)
 	joined := strings.Join(got, "\n")
 
-	for _, banned := range []string{"AKIAREAL", "KUBECONFIG=", "HELM_KUBECONTEXT", "TF_VAR_", "AWS_PROFILE"} {
+	for _, banned := range []string{
+		"AKIAREAL", "KUBECONFIG=", "HELM_KUBECONTEXT", "TF_VAR_", "AWS_PROFILE",
+		"GOOGLE_APPLICATION_CREDENTIALS", "AZURE_CLIENT_SECRET", "ARM_CLIENT_SECRET",
+		"VAULT_TOKEN", "DOCKER_CONTEXT=",
+	} {
 		if strings.Contains(joined, banned) {
 			t.Errorf("scrubbed env still contains %q:\n%s", banned, joined)
 		}

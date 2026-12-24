@@ -26,8 +26,12 @@
 #   CAREENAGE_BED        --bed      (bed up / bed down)
 #   CAREENAGE_ARGS       extra CLI flags, appended verbatim
 #
-#   CAREENAGE_BIN        the careenage binary; default ./careenage, else built
+#   CAREENAGE_BIN        the careenage binary to run. When unset the CLI is built
+#                        from source in $CAREENAGE_REPO, so an adapter can never
+#                        run a stale ./careenage left in the tree
 #   CAREENAGE_REPO       the tree to build from (default: this script's repo)
+#   CAREENAGE_USE_LOCAL_BIN=1  use $CAREENAGE_REPO/careenage verbatim when it
+#                        exists (fast local loops; not for CI)
 #   CAREENAGE_NO_RETRY=1 never retry (used by the conformance test)
 #   GITHUB_OUTPUT        GitHub Actions output file (written when set)
 #   CI_ADAPTER_DOTENV    GitLab dotenv report file (written when set)
@@ -76,18 +80,27 @@ fi
 # are a flag list, not a single argument).
 if [ -n "${CAREENAGE_ARGS:-}" ]; then set -- "$@" ${CAREENAGE_ARGS}; fi
 
-# Resolve the binary: an explicit one, else this repo's ./careenage, else build.
+# Resolve the binary. An explicit CAREENAGE_BIN always wins. Otherwise the CLI is
+# built from the tree: a fresh checkout never carries a binary, but a developer's
+# tree usually carries a STALE one, and a stale binary records the wrong evidence
+# (the milestone-3 pitfall: an old ./careenage wrote calibration hashes that did
+# not match the source). So build from source whenever there is source, and only
+# fall back to a prebuilt ./careenage when there is no go.mod to build. A
+# developer who wants the fast loop back opts in explicitly.
 bin=${CAREENAGE_BIN:-}
+if [ -z "$bin" ] && [ "${CAREENAGE_USE_LOCAL_BIN:-0}" = "1" ] && [ -x "$repo/careenage" ]; then
+  bin="$repo/careenage"
+fi
 if [ -z "$bin" ]; then
-  if [ -x "$repo/careenage" ]; then
-    bin="$repo/careenage"
-  elif [ -f "$repo/go.mod" ]; then
+  if [ -f "$repo/go.mod" ]; then
     bin="$(mktemp -d)/careenage"
     echo "careenage: building the CLI from $repo" >&2
     if ! ( cd "$repo" && go build -o "$bin" ./cmd/careenage ) >&2; then
       echo "careenage: could not build the CLI" >&2
       exit 4
     fi
+  elif [ -x "$repo/careenage" ]; then
+    bin="$repo/careenage"
   else
     echo "careenage: no binary found; set CAREENAGE_BIN" >&2
     exit 4

@@ -101,11 +101,11 @@ func TestValidateRefusesBadSpecs(t *testing.T) {
 		}
 	}
 	cases := map[string]func(*Spec){
-		"no name":           func(s *Spec) { s.Name = "" },
-		"no minor":          func(s *Spec) { s.Kubernetes.Minor = "" },
-		"two control-plane": func(s *Spec) { s.Nodes[0].Count = 2 },
-		"no workers":        func(s *Spec) { s.Nodes = s.Nodes[:1] },
-		"unknown role":      func(s *Spec) { s.Nodes[1].Role = "banana" },
+		"no name":               func(s *Spec) { s.Name = "" },
+		"no minor":              func(s *Spec) { s.Kubernetes.Minor = "" },
+		"two control-plane":     func(s *Spec) { s.Nodes[0].Count = 2 },
+		"no workers":            func(s *Spec) { s.Nodes = s.Nodes[:1] },
+		"unknown role":          func(s *Spec) { s.Nodes[1].Role = "banana" },
 		"kwok only, no workers": func(s *Spec) { s.Nodes[1].Role = "kwok" },
 		"bad taint effect": func(s *Spec) {
 			s.Nodes[1].Taints = []Taint{{Key: "k", Effect: "Nope"}}
