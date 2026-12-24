@@ -17,6 +17,7 @@ inputs:
     required: true
   bed: {}
   state_dir: {}
+  evidence: {}
   args: {}
   binary: {}
 runs:
@@ -37,6 +38,8 @@ const validComponent = `spec:
     bed:
       default: ""
     state_dir:
+      default: ""
+    evidence:
       default: ""
     args:
       default: ""

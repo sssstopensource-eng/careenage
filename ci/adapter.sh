@@ -24,6 +24,10 @@
 #   CAREENAGE_NAME       --name     (the bed name)
 #   CAREENAGE_STATE_DIR  --state-dir
 #   CAREENAGE_BED        --bed      (bed up / bed down)
+#   CAREENAGE_EVIDENCE   --evidence (replay run: where the evidence bundle goes).
+#                        The body passes the path to the CLI and echoes it back
+#                        as an `evidence` output, so CI can upload the artifact
+#                        without guessing where the CLI wrote it.
 #   CAREENAGE_ARGS       extra CLI flags, appended verbatim
 #
 #   CAREENAGE_BIN        the careenage binary to run. When unset the CLI is built
@@ -58,6 +62,7 @@ flags_file="$tmpdir/flags"
   [ -n "${CAREENAGE_NAME:-}" ] && printf '%s\n' --name "${CAREENAGE_NAME}"
   [ -n "${CAREENAGE_STATE_DIR:-}" ] && printf '%s\n' --state-dir "${CAREENAGE_STATE_DIR}"
   [ -n "${CAREENAGE_BED:-}" ] && printf '%s\n' --bed "${CAREENAGE_BED}"
+  [ -n "${CAREENAGE_EVIDENCE:-}" ] && printf '%s\n' --evidence "${CAREENAGE_EVIDENCE}"
 } > "$flags_file"
 
 # Rebuild the argument list, splicing the flags in before the first `--`.
@@ -119,13 +124,21 @@ if [ "$code" -eq 3 ] && [ "${CAREENAGE_NO_RETRY:-0}" != "1" ]; then
 fi
 
 # Emit the code in the platform's own shape. Writing both is harmless: a runner
-# sets the one that applies to it.
+# sets the one that applies to it. The evidence path is echoed back too, when the
+# caller set one, so CI can name the artifact without guessing: the body reports
+# where it told the CLI to write, and reads nothing.
 emit() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+    if [ -n "${CAREENAGE_EVIDENCE:-}" ]; then
+      printf 'evidence=%s\n' "$CAREENAGE_EVIDENCE" >> "$GITHUB_OUTPUT"
+    fi
   fi
   if [ -n "${CI_ADAPTER_DOTENV:-}" ]; then
     printf 'exit_code=%s\n' "$code" >> "$CI_ADAPTER_DOTENV"
+    if [ -n "${CAREENAGE_EVIDENCE:-}" ]; then
+      printf 'evidence=%s\n' "$CAREENAGE_EVIDENCE" >> "$CI_ADAPTER_DOTENV"
+    fi
   fi
 }
 emit

@@ -104,9 +104,44 @@ echo "== bed up =="
 ./careenage bed up --config "$ORG" --bed "$BED" --name "$NAME"
 
 echo "== positive: a Helm replay across a values-only change =="
+EVIDENCE="$work/evidence.json"
 expect_exit 0 "replay is green across a values-only change" -- \
   ./careenage replay run --config "$ORG" --name "$NAME" --infra "$INFRA" \
-  --from "$FROM" --to "$TO" --replay helm --interval 2s --settle 8s --timeout 4m
+  --from "$FROM" --to "$TO" --replay helm --interval 2s --settle 8s --timeout 4m \
+  --evidence "$EVIDENCE" --proof test/integration/milestone5.sh
+
+echo "== the run left a machine-readable evidence bundle =="
+# An exit code on its own cannot be audited after the job is gone, so the run
+# writes a bundle: the verdict, what was compared, the registry snapshot it was
+# measured against, and the claims whose evidence names this proof.
+cat > "$work/check-evidence.rb" <<'RUBY'
+require "json"
+ev = JSON.parse(File.read(ARGV[0]))
+problems = []
+problems << "version is #{ev['version']}, want 1" unless ev["version"] == 1
+problems << "verdict is #{ev.dig('verdict', 'outcome').inspect}, want \"pass\"" unless ev.dig("verdict", "outcome") == "pass"
+problems << "exit code is #{ev.dig('verdict', 'exit_code').inspect}, want 0" unless ev.dig("verdict", "exit_code") == 0
+problems << "no sample was recorded" unless ev["samples"].to_i >= 1
+checks = ev.dig("registry", "checks").to_a
+problems << "no registry snapshot" if checks.empty?
+problems << "the snapshot is missing the claim this proof backs" unless checks.any? { |c| c["id"] == "replay-compares-by-uid-not-resourceversion" }
+problems << "that claim is not recorded as referenced" unless ev["claims"].to_a.any? { |c| c["id"] == "replay-compares-by-uid-not-resourceversion" }
+problems << "the run log is empty" if ev["log"].to_a.empty?
+if problems.empty?
+  puts "  ok: the bundle records the verdict, the samples, the run log, the registry snapshot and the referenced claims"
+else
+  problems.each { |p| warn "  FAIL: #{p}" }
+  exit 1
+end
+RUBY
+if [ ! -s "$EVIDENCE" ]; then
+  echo "  FAIL: the replay wrote no evidence bundle at $EVIDENCE" >&2
+  fail=1
+elif ruby "$work/check-evidence.rb" "$EVIDENCE"; then
+  :
+else
+  fail=1
+fi
 
 echo "== negative control: a rename removes the old objects, so the replay is red =="
 expect_exit 1 "replay is red when the change recreates/removes objects" -- \

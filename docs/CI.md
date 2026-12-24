@@ -22,6 +22,7 @@ The adapters declare these inputs, under the same names:
 | `name`      | bed name                                                       |
 | `bed`       | path to the declarative bed spec (`bed up`)                    |
 | `state_dir` | state directory; default `CAREENAGE_HOME` or `~/.careenage`    |
+| `evidence`  | where the evidence bundle goes (`replay run`); reported back as an artifact path |
 | `args`      | extra CLI flags, appended verbatim                             |
 | `binary`    | a prebuilt binary; otherwise the body builds this repo          |
 
@@ -84,6 +85,44 @@ The component's job writes the exit code to a dotenv report
 (`careenage.env`), so a downstream job can read it as a variable. It, too, holds
 no logic: one script entry, `ci/adapter.sh`, and no `before_script` or
 `after_script`.
+
+## Evidence bundles
+
+A replay's verdict is an exit code, and an exit code cannot be audited after the
+job that produced it is gone. `replay run` can write a machine-readable bundle:
+the refs compared, the samples the probes took, the diffs, the run's own log, the
+registry claims the run is evidence for, and a snapshot of the registry it was
+measured against. Pass the path as the `evidence` input (it becomes
+`--evidence`), and the body reports where it wrote:
+
+- GitHub: the `evidence` output of the action.
+- GitLab: an `evidence=` line in the dotenv report.
+
+The path is reported, not guessed: upload it with the platform's own artifact
+step (or leave it out — the bundle is not part of the exit-code contract).
+
+```yaml
+- name: replay the platform change
+  id: replay
+  uses: sssstopensource-eng/careenage@v1
+  with:
+    command: replay run
+    config: configs/example-org.yaml
+    name: bed5
+    evidence: ${{ runner.temp }}/evidence.json
+    args: --infra /path/to/infra --from REF_A --to REF_B --replay helm --proof test/integration/milestone5.sh
+- name: keep the evidence
+  if: always()
+  uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+  with:
+    name: replay-evidence
+    path: ${{ steps.replay.outputs.evidence }}
+    if-no-files-found: ignore
+```
+
+`--proof` is optional: it names the proof the run is evidence for, and every
+registry claim whose `evidence` names it is recorded in the bundle as referenced.
+Without it the bundle still records the whole registry snapshot.
 
 ## Runners
 

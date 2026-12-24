@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -589,6 +590,10 @@ func runReplay(ctx context.Context, args []string) error {
 	interval := fs.Duration("interval", 2*time.Second, "how often probes sample the state")
 	settle := fs.Duration("settle", 15*time.Second, "how long the state must be stable to be done")
 	timeout := fs.Duration("timeout", 5*time.Minute, "bound on the apply and the settle")
+	evidencePath := fs.String("evidence", "", "write the run's machine-readable evidence bundle here (run)")
+	proof := fs.String("proof", "", "the proof this run is evidence for, e.g. test/integration/milestone5.sh; fills the bundle's claims (run)")
+	registryPath := fs.String("registry", filepath.Join("fidelity", "registry.yaml"), "the fidelity registry to snapshot into the bundle (run)")
+	schemaPath := fs.String("registry-schema", filepath.Join("fidelity", "schema.json"), "the registry's schema (run)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitcode.Refusedf("%v", err)
 	}
@@ -600,24 +605,45 @@ func runReplay(ctx context.Context, args []string) error {
 		}
 		return nil
 	case "run":
-		return runReplayRun(ctx, common, *pluginName, *infraRepo, *fromRef, *toRef, *interval, *settle, *timeout)
+		return runReplayRun(ctx, common, replayRunArgs{
+			plugin: *pluginName, infraRepo: *infraRepo, fromRef: *fromRef, toRef: *toRef,
+			interval: *interval, settle: *settle, timeout: *timeout,
+			evidencePath: *evidencePath, proof: *proof,
+			registryPath: *registryPath, schemaPath: *schemaPath,
+		})
 	default:
 		return exitcode.Refusedf("unknown replay subcommand %q", sub)
 	}
 }
 
-func runReplayRun(ctx context.Context, common *commonFlags, pluginName, infraRepo, fromRef, toRef string, interval, settle, timeout time.Duration) error {
-	if infraRepo == "" {
+// replayRunArgs is what `replay run` was asked to do. It is a struct rather than
+// a long argument list so the call site stays readable as the run grows.
+type replayRunArgs struct {
+	plugin       string
+	infraRepo    string
+	fromRef      string
+	toRef        string
+	interval     time.Duration
+	settle       time.Duration
+	timeout      time.Duration
+	evidencePath string
+	proof        string
+	registryPath string
+	schemaPath   string
+}
+
+func runReplayRun(ctx context.Context, common *commonFlags, a replayRunArgs) error {
+	if a.infraRepo == "" {
 		return exitcode.Refusedf("--infra is required")
 	}
-	if fromRef == "" || toRef == "" {
+	if a.fromRef == "" || a.toRef == "" {
 		return exitcode.Refusedf("--from and --to are required")
 	}
 	r, err := common.load()
 	if err != nil {
 		return err
 	}
-	plugin, err := replay.For(pluginName)
+	plugin, err := replay.For(a.plugin)
 	if err != nil {
 		return exitcode.Refusedf("%v", err)
 	}
@@ -637,36 +663,129 @@ func runReplayRun(ctx context.Context, common *commonFlags, pluginName, infraRep
 		return err
 	}
 	defer os.RemoveAll(toDir)
-	if err := infra.Materialize(ctx, infraRepo, fromRef, filepath.Join(fromDir, "src")); err != nil {
+	if err := infra.Materialize(ctx, a.infraRepo, a.fromRef, filepath.Join(fromDir, "src")); err != nil {
 		return err
 	}
-	if err := infra.Materialize(ctx, infraRepo, toRef, filepath.Join(toDir, "src")); err != nil {
+	if err := infra.Materialize(ctx, a.infraRepo, a.toRef, filepath.Join(toDir, "src")); err != nil {
 		return err
 	}
 
+	// The run's own progress goes to the console AND to the bundle: an evidence
+	// file that cannot explain itself is only half the artifact.
+	log := &lineWriter{}
+	out := io.MultiWriter(os.Stdout, log)
 	env := replay.Env{
 		Guard:     b.Guard,
-		FromRef:   fromRef,
-		ToRef:     toRef,
+		FromRef:   a.fromRef,
+		ToRef:     a.toRef,
 		FromDir:   filepath.Join(fromDir, "src"),
 		ToDir:     filepath.Join(toDir, "src"),
 		Namespace: bed.WorkloadNamespace,
 		Context:   "kind-" + r.name,
-		Log:       os.Stdout,
+		Log:       out,
 	}
 	obs := replay.KubectlObserver{Guard: b.Guard, Namespace: bed.WorkloadNamespace}
+	started := time.Now().UTC()
 	res, runErr := replay.Run(ctx, plugin, env, replay.Options{
-		Observer: obs, Interval: interval, Settle: settle, Timeout: timeout, Log: os.Stdout,
+		Observer: obs, Interval: a.interval, Settle: a.settle, Timeout: a.timeout, Log: out,
 	})
+	finished := time.Now().UTC()
 	if res != nil {
 		for _, d := range res.Diffs {
 			fmt.Println("  " + d.String())
 		}
 		if len(res.Diffs) == 0 {
-			fmt.Printf("replay %s: %s -> %s, no object changed (samples=%d)\n", plugin.Name(), fromRef, toRef, res.Samples)
+			fmt.Printf("replay %s: %s -> %s, no object changed (samples=%d)\n", plugin.Name(), a.fromRef, a.toRef, res.Samples)
+		}
+	}
+	if a.evidencePath != "" {
+		if err := writeEvidence(a, r.name, plugin.Name(), log.lines, res, runErr, started, finished); err != nil {
+			// Losing the bundle does not change the verdict, so it is reported
+			// and the run's own exit code is returned unchanged.
+			fmt.Fprintf(os.Stderr, "careenage: could not write the evidence bundle: %v\n", err)
+		} else {
+			fmt.Printf("evidence: %s\n", a.evidencePath)
 		}
 	}
 	return runErr
+}
+
+// lineWriter keeps a run's own progress lines so they can be embedded in the
+// evidence bundle.
+type lineWriter struct{ lines []string }
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	s := string(p)
+	for len(s) > 0 {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			w.lines = append(w.lines, s)
+			break
+		}
+		w.lines = append(w.lines, s[:i])
+		s = s[i+1:]
+	}
+	return len(p), nil
+}
+
+// writeEvidence renders the run's machine-readable bundle. It is written
+// whatever the verdict: a run that failed is exactly the run whose evidence
+// someone wants later, and a bundle that only exists on success is no use for
+// auditing a red job.
+func writeEvidence(a replayRunArgs, bedName, pluginName string, log []string, res *replay.Result, runErr error, started, finished time.Time) error {
+	ev := replay.Evidence{
+		Version:    replay.EvidenceVersion,
+		Kind:       "replay",
+		Bed:        bedName,
+		Plugin:     pluginName,
+		FromRef:    a.fromRef,
+		ToRef:      a.toRef,
+		Namespace:  bed.WorkloadNamespace,
+		StartedAt:  started,
+		FinishedAt: finished,
+		Verdict:    replay.VerdictFor(runErr),
+		Log:        log,
+		Claims:     []replay.EvidenceClaim{},
+		Registry:   replay.EvidenceRegistry{Checks: []replay.EvidenceCheck{}},
+	}
+	if res != nil {
+		ev.Samples = res.Samples
+		ev.Settled = res.Settled
+		for _, d := range res.Diffs {
+			ev.Diffs = append(ev.Diffs, replay.EvidenceDiff{Kind: string(d.Kind), Key: d.Key, Detail: d.Detail})
+		}
+	}
+	// The registry snapshot is the numbers the run was measured against. A
+	// registry that cannot be read is not a reason to lose the run's own
+	// evidence, so it is recorded as absent rather than failing the run.
+	if version, sources, err := evidenceSources(a.registryPath, a.schemaPath); err != nil {
+		fmt.Fprintf(os.Stderr, "careenage: could not snapshot the registry for the bundle: %v\n", err)
+	} else {
+		ev.Registry, ev.Claims = replay.SnapshotRegistry(version, sources, a.proof)
+	}
+	return replay.WriteEvidence(a.evidencePath, ev)
+}
+
+// evidenceSources loads the fidelity registry and reduces each check to what the
+// bundle records, so the replay package stays free of the registry's schema.
+func evidenceSources(registryPath, schemaPath string) (int, []replay.EvidenceSource, error) {
+	reg, err := fidelity.Load(registryPath, schemaPath)
+	if err != nil {
+		return 0, nil, err
+	}
+	out := make([]replay.EvidenceSource, 0, len(reg.Checks))
+	for _, c := range reg.Checks {
+		out = append(out, replay.EvidenceSource{
+			ID:              c.ID,
+			Tag:             string(c.Tag),
+			Evidence:        c.Evidence,
+			KubernetesMinor: c.CalibratedAgainst.KubernetesMinor,
+			Emulator:        c.CalibratedAgainst.Emulator,
+			Pins:            c.CalibratedAgainst.Pins,
+			CRDs:            c.CalibratedAgainst.CRDs,
+		})
+	}
+	return reg.Version, out, nil
 }
 
 // runCI runs the CI adapter conformance check.

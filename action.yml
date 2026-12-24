@@ -31,6 +31,11 @@ inputs:
   state_dir:
     description: State directory; default CAREENAGE_HOME or ~/.careenage.
     required: false
+  evidence:
+    description: >-
+      Path for the machine-readable evidence bundle (replay run). Reported back
+      as the `evidence` output so the artifact can be uploaded.
+    required: false
   args:
     description: Extra CLI flags, appended verbatim.
     required: false
@@ -44,6 +49,10 @@ outputs:
       The careenage exit code (0 pass, 1 fail, 2 baseline/RUN INVALID,
       3 transient, 4 refused).
     value: ${{ steps.adapter.outputs.exit_code }}
+  evidence:
+    description: >-
+      Where the evidence bundle was written, when the `evidence` input was set.
+    value: ${{ steps.adapter.outputs.evidence }}
 
 runs:
   using: composite
@@ -56,5 +65,6 @@ runs:
         CAREENAGE_NAME: ${{ inputs.name }}
         CAREENAGE_BED: ${{ inputs.bed }}
         CAREENAGE_STATE_DIR: ${{ inputs.state_dir }}
+        CAREENAGE_EVIDENCE: ${{ inputs.evidence }}
         CAREENAGE_ARGS: ${{ inputs.args }}
       run: '${{ github.action_path }}/ci/adapter.sh ${{ inputs.command }}'

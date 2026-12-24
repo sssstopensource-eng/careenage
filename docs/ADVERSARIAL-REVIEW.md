@@ -85,8 +85,42 @@ tidy gate added to CI keeps that from recurring. And `internal/bedspec/bedspec_t
 was not gofmt-clean (pre-existing, a map-literal alignment) — the new gofmt gate
 would have failed on it, so it is reformatted.
 
-Still open: F3 and F6 (tranche 2), F7 (needs a real cluster context — a policy
-question, not a research one), and the research briefs.
+Still open: F7 (needs a real cluster context — a policy question, not a research
+one) and the research briefs. F3 and F6 are done; see tranche 2 below.
+
+## Tranche 2 status (2026-12)
+
+**F3 fixed.** `internal/policy/chainsaw.go` gained `CheckChainsawSuites`, which
+reads every Chainsaw suite under a directory and reports steps whose operation
+escapes the guard (`delete`, `exec`, `command`, `script`), walking `try`,
+`catch` and `finally`. `verifyChainsaw` runs it before invoking chainsaw, so a
+suite that steps outside the guard is refused (exit 4) instead of quietly
+falsifying the claim. The registry's `guard-refuses-delete` claim now states its
+scope — the guarded path — and names the lint as the control that keeps the
+shipped suites inside it. Tests: the shipped suites pass clean, and a fixture
+with a forbidden step in each block is reported; a per-step `timeout` is not
+mistaken for an operation.
+
+**F6 fixed.** `internal/replay/evidence.go` defines the evidence bundle:
+`replay run --evidence PATH` writes one JSON file per run with the refs, the
+probe sample count, the settle result, the diffs, the run's own log, the
+registry claims the run is evidence for, and a **snapshot of the registry** (id,
+tag, kubernetes minor, emulator digest, pins, CRDs) it was measured against. The
+bundle is written whatever the verdict, because a red run is exactly the run
+whose evidence someone wants later. `--proof PATH` names the proof the run is,
+and every claim whose `evidence` field names it is recorded as referenced; the
+snapshot is recorded either way. The bundle is exposed through the adapters: the
+new shared input `evidence` becomes `--evidence`, and the body echoes the path
+back as an `evidence` output (GitHub) / `evidence=` line in the dotenv report
+(GitLab), so CI can upload it without guessing. `test/integration/milestone5.sh`
+now writes the bundle and asserts its contents (verdict, samples, log, registry
+snapshot, referenced claims). Tests: `internal/replay/evidence_test.go` pins the
+verdict mapping, the claim-matching rule (an exact evidence entry, not a prefix)
+and the JSON round trip; `milestone7.sh` still checks the adapters conform, now
+over 8 shared inputs. Caveat: the bundle's on-disk write is unit-tested and its
+shape was checked against a real bundle, but the end-to-end run needs a bed, so
+milestone5.sh's new assertion was syntax-checked and its checker (ruby) run
+against real and tampered bundles, not executed on a cluster here.
 
 ## Verdict
 

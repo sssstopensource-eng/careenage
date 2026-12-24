@@ -36,7 +36,7 @@ const (
 // so a careenage command configured for one platform means the same command on
 // the other. A platform may add its own (a GitLab stage, say); the shared set is
 // the contract.
-var SharedInputs = []string{"args", "bed", "binary", "command", "config", "name", "state_dir"}
+var SharedInputs = []string{"args", "bed", "binary", "command", "config", "evidence", "name", "state_dir"}
 
 // Finding is one conformance problem.
 type Finding struct {

@@ -33,6 +33,11 @@ spec:
     state_dir:
       description: State directory; default CAREENAGE_HOME or ~/.careenage.
       default: ""
+    evidence:
+      description: >-
+        Path for the machine-readable evidence bundle (replay run). Reported back
+        in the dotenv report so it can be uploaded as an artifact.
+      default: ""
     args:
       description: Extra CLI flags, appended verbatim.
       default: ""
@@ -53,9 +58,11 @@ spec:
     CAREENAGE_NAME: $[[ inputs.name ]]
     CAREENAGE_BED: $[[ inputs.bed ]]
     CAREENAGE_STATE_DIR: $[[ inputs.state_dir ]]
+    CAREENAGE_EVIDENCE: $[[ inputs.evidence ]]
     CAREENAGE_ARGS: $[[ inputs.args ]]
-    # The adapter writes its exit code here, so a caller can read it as a dotenv
-    # report rather than parsing logs.
+    # The adapter writes its exit code (and, when an evidence path was given, an
+    # `evidence=` line) here, so a caller can read them as a dotenv report rather
+    # than parsing logs.
     CI_ADAPTER_DOTENV: careenage.env
   artifacts:
     when: always

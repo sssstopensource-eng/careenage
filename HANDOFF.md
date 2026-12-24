@@ -22,7 +22,8 @@ be replayed before it reaches a real environment.
 
 Milestones **1, 2, 3, 4, 5, 6 and 7 are complete and proven green** (see
 `## Proofs`), so **v1 is complete**. `main` on both remotes carries milestones
-1-6; milestone 7 lands on top.
+1-7. The post-v1 work — the adversarial review's tranches — is on
+`adversarial-review-tranches-0-1` (see `## What the adversarial review added`).
 
 Next work goes on a new branch off `main` and lands via PR.
 
@@ -45,6 +46,42 @@ second mechanism:
 
 The non-goals are still non-goals: careenage does not replace staging, does not
 emulate AWS itself, and is not an interactive developer playground.
+
+## What the adversarial review added (post-v1, on a branch)
+
+`docs/ADVERSARIAL-REVIEW.md` is a full read of the core that found ten holes and
+a set of research briefs. Eight needed no research and are fixed, in two
+tranches, each with a test where a test applies:
+
+- **F1** the four-point check is enforced in the guard's path, not in
+  `bed.Load`: `execx.LiveCheck`/`WithLiveCheck` run before every guarded
+  kubectl/helm invocation, reads included, and `bed.identityCheck` is the same
+  check in `Up`, `Load` and `Verify`. `ReadOnly()` clears it (a real context has
+  no run identity).
+- **F2** the forbidden-flag list refuses every TLS-weakening or trust-anchor
+  flag. **F4** scrub drops the other clouds' credential prefixes. **F5** kind's
+  wait-for-ready is bounded. **F8** the adapter builds from source when `go.mod`
+  is present (`CAREENAGE_USE_LOCAL_BIN=1` opts back into the fast loop).
+  **F10** the README's status is current. **F11** a reachable vulnerability
+  (`GO-2026-7051`, via `x/net`) was fixed and the module tidied.
+- **F9** CI is three jobs: `verify` (gofmt, `go mod tidy -diff`, build, vet,
+  tests, govulncheck, `ci conform`, `registry lint`), a 7-way `proofs` matrix on
+  push and nightly with per-job timeouts and uploaded logs, and `adapters`
+  (the shipped Action dogfooded via `uses: ./`). All action refs are SHA-pinned.
+- **F3** `internal/policy` refuses a Chainsaw suite whose steps would delete,
+  exec, run a command or a script: the guard owns the target and the verb
+  allowlist, but Chainsaw's own steps do not, so the shipped suites are held to
+  the guard's standard by `CheckChainsawSuites`. The `guard-refuses-delete`
+  claim now states that scope instead of reading as unconditional.
+- **F6** `replay run --evidence PATH` writes one machine-readable bundle per
+  run: the refs, samples, settle result, diffs, the run's own log, the registry
+  claims the run is evidence for (`--proof PATH` fills them) and a snapshot of
+  the registry it was measured against. The bundle is written whatever the
+  verdict, and the adapters expose the path as an `evidence` output so CI can
+  upload it.
+
+Still open: **F7** (real-environment dry-run agreement — needs a real cluster,
+a policy question rather than a research one) and the research briefs R1–R9.
 
 ## What milestone 7 added
 
@@ -178,7 +215,7 @@ internal/policy           rule set, engine translations, value grid, backstop, v
 internal/fidelity         fidelity registry: schema, lint, calibration, CRD hashing
 internal/snapshot         environment snapshot (read-only capture) + the drift check
 internal/infra            read the infra repo (HCL) + refuse cloud-reaching Terraform
-internal/replay           replay framework: state, probes, comparison, plugins
+internal/replay           replay framework: state, probes, comparison, plugins, evidence bundle
 internal/tools            pinned testers (gator, Kyverno CLI, Chainsaw)
 internal/bed              bed lifecycle (incl. the policy layer install)
 configs/example-org.yaml  example org config (fictional "acme")
@@ -198,6 +235,7 @@ ci/adapter.sh             the ONE body both CI adapters invoke
 action.yml                the reusable GitHub Action (a thin wrapper)
 templates/careenage.yml   the GitLab CI component (a thin wrapper)
 .github/workflows/ci.yml  careenage's own CI (on GitHub)
+docs/ADVERSARIAL-REVIEW.md  the v1 review, its findings and the tranches
 docs/GETTING-STARTED.md   from a fresh clone to a running bed
 docs/CI.md                how to use the two adapters
 docs/DESIGN.md            why each principle exists
@@ -251,10 +289,13 @@ they are not.
 ./careenage snapshot drift   --config configs/example-org.yaml --name bed4 --manifest snapshot/manifest.yaml
 
 # The replay framework. It applies an infra repo's ref A then ref B over the same
-# state and reports whether anything broke or was recreated.
+# state and reports whether anything broke or was recreated. --evidence writes the
+# machine-readable bundle (the refs, samples, diffs, the run's log, the registry
+# snapshot and the claims the run backs); --proof names the proof the run is.
 ./careenage replay list
 ./careenage replay run --config configs/example-org.yaml --name bed5 \
-  --infra /path/to/infra --from REF_A --to REF_B --replay helm
+  --infra /path/to/infra --from REF_A --to REF_B --replay helm \
+  --evidence /tmp/evidence.json --proof test/integration/milestone5.sh
 
 # The topology replay: a rollout that depends on the cluster's node topology. It
 # reads the zones from the live cluster, so it passes only with the declared

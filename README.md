@@ -199,10 +199,18 @@ run that saw nothing is `RUN INVALID` (exit 2), and a break or recreation is exi
 tool. Terraform refs are read with a real HCL parser and refused (exit 4) when
 they could reach a real cloud.
 
+A run can also leave a **machine-readable evidence bundle** (`--evidence PATH`):
+the refs, the probe sample count, the diffs, the run's own log, a snapshot of the
+fidelity registry it was measured against, and the registry claims the run backs
+(`--proof PATH`). The bundle is written whatever the verdict — a red run is the
+one whose evidence is worth keeping — and the CI adapters report its path so a
+caller can upload it as an artifact.
+
 ```sh
 ./careenage replay list
 ./careenage replay run --config configs/example-org.yaml --name bed5 \
-  --infra /path/to/infra --from <ref> --to <ref> --replay helm
+  --infra /path/to/infra --from <ref> --to <ref> --replay helm \
+  --evidence /tmp/evidence.json --proof test/integration/milestone5.sh
 ```
 
 ## In CI
@@ -277,5 +285,7 @@ Only 0 and 1 count as proof that a check ran.
 - `docs/DESIGN.md` — why each principle exists.
 - `docs/CI.md` — how to use the GitHub Action and the GitLab CI component.
 - `docs/KNOWN-LIMITS.md` — what the replica does not reproduce, from day one.
+- `docs/ADVERSARIAL-REVIEW.md` — an adversarial read of v1: its findings, the
+  tranches that fixed them, and the open research briefs.
 - `test/integration/milestone{1,2,3,4,5,6,7}.sh` — the proofs, each with its
   negative controls.
