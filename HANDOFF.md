@@ -20,16 +20,11 @@ be replayed before it reaches a real environment.
 
 ## Where things stand
 
-Milestones **1, 2, 3, 4 and 5 are complete and proven green** (see `## Proofs`).
+Milestones **1, 2, 3, 4 and 5 are complete and proven green** (see `## Proofs`), and
+all of it is merged: `main` on both remotes is at `ac4e4bd` and carries milestones
+1–5.
 
-- `main` (both remotes) carries **milestones 1–4** (head `dfbabce`).
-- **Milestone 5 is on branch `milestone-5-replay`**, pushed to both remotes and
-  NOT yet merged, so `main` does not yet include it. Open a PR/MR to land it:
-  - https://github.com/sssstopensource-eng/careenage/pull/new/milestone-5-replay
-  - https://gitlab.com/sssst.open.source/careenage/-/merge_requests/new?merge_request%5Bsource_branch%5D=milestone-5-replay
-
-Next work goes on a new branch off `milestone-5-replay` (or off `main` once it is
-merged) and lands via PR.
+Next work goes on a new branch off `main` and lands via PR.
 
 ## Next: milestone 6 (from goal.md)
 
