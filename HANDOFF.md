@@ -350,9 +350,14 @@ cluster config points every node's containerd at it (the `registries.mirror` fla
 - **It is a cache, not a gate.** containerd falls back to the upstream when a
   mirror miss returns 404, so a cold or stopped cache costs a pull rather than
   failing the bed.
-- **On a CI runner it is per-job.** A fresh runner has an empty cache, so it removes
-  *repeat* pulls within a job — and, locally, across beds and runs — not the first
-  pull. Persisting `~/.careenage/cache` across jobs is what would change that.
+- **On a CI runner it starts warm.** A fresh runner has an empty cache, so the
+  `proofs` and `adapters` jobs restore `~/.careenage/cache` from the Actions cache
+  before they run (`actions/cache`, keyed by run so every run saves a fresh entry
+  and `restore-keys` reads the newest). That turns "a repeat pull is free" into
+  "the first pull is free too". An evicted or missing entry costs a pull and
+  nothing else, because the cache stays a cache and never a gate. milestone 3 also
+  caches its pinned testers (`~/.careenage/tools`) the same way: they are pinned,
+  so a fresh download is pure cold-start cost.
 - **HTTP-only charts are mirrored in once, then pinned by digest.** A chart
   repository cannot be cached by the registry proxy: the proxy speaks the OCI
   distribution API, and a chart repo speaks an index file plus tarballs. So
@@ -400,6 +405,16 @@ Traps, all of them found by running it rather than reading about it:
   pulled, and a fixed port would collide with a developer's own registry.
 - **It is pinned by digest** (`v2.1.24@sha256:9988964dc3f7…`), because it stands in
   the path of every byte a bed pulls.
+- **A restored storage directory is a working cache, and a cold one starts where
+  it left off.** The Actions cache step simply swaps the directory's contents and
+  the container starts against them; verified by saving `~/.careenage/cache`,
+  removing the container, restoring the directory and confirming a cold container
+  still serves every repository it held. A cache key, though, is IMMUTABLE - a
+  fixed key saves once and never refreshes - which is why the key carries the run
+  id: each run writes a new entry and `restore-keys` reads the newest, and the
+  entries age out under GitHub's per-repo limit. On a restored (large) directory
+  zot spends a moment deduping blobs at startup before it answers (a few seconds
+  for ~124 MB), which is a pre-existing window and well inside what `bed up` takes.
 
 ## Proofs
 

@@ -16,6 +16,13 @@
 #              bed comes up, is verified and is torn down through `uses: ./`, which
 #              is the path an adopter takes.
 #
+# The proofs and adapters jobs also restore the pull-through IMAGE CACHE (and, for
+# milestone 3, the pinned testers) from the Actions cache. The cache is scoped to
+# the host, which on a fresh runner means scoped to the job, so without this every
+# run re-fetches from the third parties that have already rate-limited once. The
+# step comments carry the mechanism and the traps; the cache is a cache, never a
+# gate, so an evicted or missing entry costs a pull and never a failure.
+#
 # Actions are pinned by commit SHA with the tag in a trailing comment, because a
 # tag can be moved and a SHA cannot.
 name: ci
@@ -128,6 +135,42 @@ jobs:
           jq --version || true
           ruby --version || true
           git --version
+      - name: restore the image cache
+        # The pull-through cache is scoped to the HOST, which on a fresh runner
+        # means scoped to the JOB: a cold cache still removes repeat pulls inside
+        # one job but every job re-fetches from the third party that has already
+        # answered 429 once. Persisting the cache's storage across runs is what
+        # turns "fetched once per job" into "fetched once, ever" - the warm
+        # cache HANDOFF's cache section says is the durable fix.
+        #
+        # The key carries the run id (and attempt) because a cache entry is
+        # IMMUTABLE: a fixed key would be written once and never refreshed as new
+        # images appear, so each run saves a new entry and restore-keys pick the
+        # newest of the pool. It is per-milestone so the parallel jobs do not
+        # collide on one key. Size is bounded by GitHub's per-repo cache limit and
+        # LRU eviction, and an evicted entry costs a pull - exactly the cold-runner
+        # behaviour this replaces - so the cache stays a cache and never a gate.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.careenage/cache
+          key: careenage-image-cache-m${{ matrix.milestone }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            careenage-image-cache-m${{ matrix.milestone }}-
+            careenage-image-cache-
+      - name: restore the pinned testers
+        # milestone 3 is the only proof that installs the pinned testers (gator,
+        # the Kyverno CLI, Chainsaw), and a fresh runner downloads them every time.
+        # They are PINNED, so the bytes behind a pin never move and the download is
+        # pure cold-start cost - the same shape as the image cache above, cached
+        # the same way. Gated to the one milestone that uses them so the other six
+        # do not warn about a path they never create.
+        if: matrix.milestone == 3
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.careenage/tools
+          key: careenage-tools-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            careenage-tools-
       - name: the proof
         # pipefail so the proof's exit code survives the tee that captures its log.
         run: |
@@ -163,6 +206,17 @@ jobs:
         with:
           version: v0.33.0
           install_only: true
+      - name: restore the image cache
+        # Same mechanism as the proofs job: the bed this job brings up pulls from
+        # the same third parties, so it shares the same warm cache pool (the
+        # trailing restore-key is unprefixed, so it matches a matrix job's entry).
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.careenage/cache
+          key: careenage-image-cache-adapters-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            careenage-image-cache-adapters-
+            careenage-image-cache-
       # The shared body builds the CLI from this tree, so the Action exercises the
       # source it checked out rather than a binary left behind in the workspace.
       - name: bring up the example bed through the adapter
