@@ -16,6 +16,13 @@
 #              bed comes up, is verified and is torn down through `uses: ./`, which
 #              is the path an adopter takes.
 #
+# The proofs and adapters jobs also restore the pull-through IMAGE CACHE (and, for
+# milestone 3, the pinned testers) from the Actions cache. The cache is scoped to
+# the host, which on a fresh runner means scoped to the job, so without this every
+# run re-fetches from the third parties that have already rate-limited once. The
+# step comments carry the mechanism and the traps; the cache is a cache, never a
+# gate, so an evicted or missing entry costs a pull and never a failure.
+#
 # Actions are pinned by commit SHA with the tag in a trailing comment, because a
 # tag can be moved and a SHA cannot.
 name: ci
@@ -128,6 +135,48 @@ jobs:
           jq --version || true
           ruby --version || true
           git --version
+      - name: restore the image cache
+        # The pull-through cache is scoped to the HOST, which on a fresh runner
+        # means scoped to the JOB: a cold cache still removes repeat pulls inside
+        # one job but every job re-fetches from the third party that has already
+        # answered 429 once. Persisting the cache's storage across runs is what
+        # turns "fetched once per job" into "fetched once, ever" - the warm
+        # cache HANDOFF's cache section says is the durable fix.
+        #
+        # The key carries the run id (and attempt) because a cache entry is
+        # IMMUTABLE: a fixed key would be written once and never refreshed as new
+        # images appear, so each run saves a new entry and restore-keys read the
+        # previous one. BOTH the key and the restore-key are per-milestone, for two
+        # reasons: the parallel jobs would otherwise collide on one key, and a
+        # milestone should warm from what it actually produced. An unprefixed
+        # fallback was tried and removed - it restores the NEWEST entry of the
+        # pool, and the newest was a milestone whose bed pulls nothing (a 951-byte
+        # entry), so jobs holding a 119 MB cache of their own restored the empty
+        # one instead. A milestone whose bed pulls nothing then just stays cold,
+        # which costs nothing because it pulls nothing. Size is bounded by GitHub's
+        # per-repo cache limit and LRU eviction, and an evicted or missing entry
+        # costs a pull - the cold-runner behaviour this replaces - so the cache
+        # stays a cache and never a gate.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.careenage/cache
+          key: careenage-image-cache-m${{ matrix.milestone }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            careenage-image-cache-m${{ matrix.milestone }}-
+      - name: restore the pinned testers
+        # milestone 3 is the only proof that installs the pinned testers (gator,
+        # the Kyverno CLI, Chainsaw), and a fresh runner downloads them every time.
+        # They are PINNED, so the bytes behind a pin never move and the download is
+        # pure cold-start cost - the same shape as the image cache above, cached
+        # the same way. Gated to the one milestone that uses them so the other six
+        # do not warn about a path they never create.
+        if: matrix.milestone == 3
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.careenage/tools
+          key: careenage-tools-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            careenage-tools-
       - name: the proof
         # pipefail so the proof's exit code survives the tee that captures its log.
         run: |
@@ -142,6 +191,23 @@ jobs:
           path: ${{ runner.temp }}/proof-${{ matrix.milestone }}.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: hand the image cache to the cache action
+        # zot runs as ROOT and writes its storage `0700`/`0600`. On Docker Desktop
+        # (a developer's laptop) the bind mount is remapped to the host user, so
+        # this never bites locally - but on a native-Docker runner the files are
+        # root-owned and the cache action, which runs as the runner user, cannot
+        # read them, so the SAVE fails with "permission denied" and leaves no cache
+        # entry while still reporting success. Found on the first dispatch: five
+        # jobs reported "Post restore the image cache" success and `gh cache list`
+        # held nothing. Hand the tree to the runner uid; a missing tree is fine (a
+        # job whose bed never pulled). This must be a normal step, not a step in
+        # the cache action: post actions run last, so a later step would be too
+        # late.
+        if: always()
+        run: |
+          if [ -e "$HOME/.careenage/cache" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$HOME/.careenage/cache"
+          fi
 
   adapters:
     runs-on: ubuntu-latest
@@ -163,6 +229,16 @@ jobs:
         with:
           version: v0.33.0
           install_only: true
+      - name: restore the image cache
+        # Same mechanism as the proofs job, with its own key: the bed this job
+        # brings up pulls from the same third parties, so it warms from its own
+        # last run the same way.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.careenage/cache
+          key: careenage-image-cache-adapters-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            careenage-image-cache-adapters-
       # The shared body builds the CLI from this tree, so the Action exercises the
       # source it checked out rather than a binary left behind in the workspace.
       - name: bring up the example bed through the adapter
@@ -185,3 +261,11 @@ jobs:
           command: bed down
           config: configs/example-org.yaml
           name: bed1
+      - name: hand the image cache to the cache action
+        # Same as the proofs job: zot runs as root, so the runner cannot read the
+        # storage it wrote and the save would fail silently.
+        if: always()
+        run: |
+          if [ -e "$HOME/.careenage/cache" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$HOME/.careenage/cache"
+          fi

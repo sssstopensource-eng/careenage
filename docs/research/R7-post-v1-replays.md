@@ -231,6 +231,7 @@ charts are fetched once and served locally, and an HTTP-only chart is mirrored i
 once and pinned by its own digest (`careenage cache mirror-chart`, then
 `chart.cache` + `chart.digest` in a replay). A replay no longer reaches a chart
 repository at run time, and the pin is a digest rather than a tag. The remaining
-honest caveat is on a cold CI runner: the cache is per job unless its storage is
-persisted, so the *first* pull still needs the network — see HANDOFF's cache
-section for the mechanics and the traps.
+honest caveat is on a cold CI runner: the *first* pull still needs the network
+unless the cache's storage is persisted — and it now is: the `proofs` and
+`adapters` jobs restore `~/.careenage/cache` from the Actions cache, so a fresh
+runner starts warm. See HANDOFF's cache section for the mechanics and the traps.
