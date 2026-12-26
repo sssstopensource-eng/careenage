@@ -415,6 +415,14 @@ Traps, all of them found by running it rather than reading about it:
   entries age out under GitHub's per-repo limit. On a restored (large) directory
   zot spends a moment deduping blobs at startup before it answers (a few seconds
   for ~124 MB), which is a pre-existing window and well inside what `bed up` takes.
+- **zot runs as ROOT, and an Actions cache runs as the runner user.** On a
+  native-Docker runner the storage zot writes is root-owned `0700`/`0600` and the
+  cache action cannot read it, so the SAVE fails with `permission denied` and
+  leaves *no* cache entry while the step still reads as success - a green step
+  that did nothing. Docker Desktop remaps the bind mount to the host user, so it
+  never bites locally. The CI jobs hand the tree to the runner uid in an
+  `if: always()` step (a normal step, because post actions run last and would be
+  too late). Tell "saved" from "looked like it saved" with `gh cache list`.
 
 ## Proofs
 

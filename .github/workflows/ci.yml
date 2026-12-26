@@ -185,6 +185,23 @@ jobs:
           path: ${{ runner.temp }}/proof-${{ matrix.milestone }}.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: hand the image cache to the cache action
+        # zot runs as ROOT and writes its storage `0700`/`0600`. On Docker Desktop
+        # (a developer's laptop) the bind mount is remapped to the host user, so
+        # this never bites locally - but on a native-Docker runner the files are
+        # root-owned and the cache action, which runs as the runner user, cannot
+        # read them, so the SAVE fails with "permission denied" and leaves no cache
+        # entry while still reporting success. Found on the first dispatch: five
+        # jobs reported "Post restore the image cache" success and `gh cache list`
+        # held nothing. Hand the tree to the runner uid; a missing tree is fine (a
+        # job whose bed never pulled). This must be a normal step, not a step in
+        # the cache action: post actions run last, so a later step would be too
+        # late.
+        if: always()
+        run: |
+          if [ -e "$HOME/.careenage/cache" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$HOME/.careenage/cache"
+          fi
 
   adapters:
     runs-on: ubuntu-latest
@@ -239,3 +256,11 @@ jobs:
           command: bed down
           config: configs/example-org.yaml
           name: bed1
+      - name: hand the image cache to the cache action
+        # Same as the proofs job: zot runs as root, so the runner cannot read the
+        # storage it wrote and the save would fail silently.
+        if: always()
+        run: |
+          if [ -e "$HOME/.careenage/cache" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$HOME/.careenage/cache"
+          fi
