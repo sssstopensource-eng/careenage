@@ -145,18 +145,24 @@ jobs:
         #
         # The key carries the run id (and attempt) because a cache entry is
         # IMMUTABLE: a fixed key would be written once and never refreshed as new
-        # images appear, so each run saves a new entry and restore-keys pick the
-        # newest of the pool. It is per-milestone so the parallel jobs do not
-        # collide on one key. Size is bounded by GitHub's per-repo cache limit and
-        # LRU eviction, and an evicted entry costs a pull - exactly the cold-runner
-        # behaviour this replaces - so the cache stays a cache and never a gate.
+        # images appear, so each run saves a new entry and restore-keys read the
+        # previous one. BOTH the key and the restore-key are per-milestone, for two
+        # reasons: the parallel jobs would otherwise collide on one key, and a
+        # milestone should warm from what it actually produced. An unprefixed
+        # fallback was tried and removed - it restores the NEWEST entry of the
+        # pool, and the newest was a milestone whose bed pulls nothing (a 951-byte
+        # entry), so jobs holding a 119 MB cache of their own restored the empty
+        # one instead. A milestone whose bed pulls nothing then just stays cold,
+        # which costs nothing because it pulls nothing. Size is bounded by GitHub's
+        # per-repo cache limit and LRU eviction, and an evicted or missing entry
+        # costs a pull - the cold-runner behaviour this replaces - so the cache
+        # stays a cache and never a gate.
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.careenage/cache
           key: careenage-image-cache-m${{ matrix.milestone }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             careenage-image-cache-m${{ matrix.milestone }}-
-            careenage-image-cache-
       - name: restore the pinned testers
         # milestone 3 is the only proof that installs the pinned testers (gator,
         # the Kyverno CLI, Chainsaw), and a fresh runner downloads them every time.
@@ -224,16 +230,15 @@ jobs:
           version: v0.33.0
           install_only: true
       - name: restore the image cache
-        # Same mechanism as the proofs job: the bed this job brings up pulls from
-        # the same third parties, so it shares the same warm cache pool (the
-        # trailing restore-key is unprefixed, so it matches a matrix job's entry).
+        # Same mechanism as the proofs job, with its own key: the bed this job
+        # brings up pulls from the same third parties, so it warms from its own
+        # last run the same way.
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.careenage/cache
           key: careenage-image-cache-adapters-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             careenage-image-cache-adapters-
-            careenage-image-cache-
       # The shared body builds the CLI from this tree, so the Action exercises the
       # source it checked out rather than a binary left behind in the workspace.
       - name: bring up the example bed through the adapter

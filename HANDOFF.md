@@ -352,12 +352,12 @@ cluster config points every node's containerd at it (the `registries.mirror` fla
   failing the bed.
 - **On a CI runner it starts warm.** A fresh runner has an empty cache, so the
   `proofs` and `adapters` jobs restore `~/.careenage/cache` from the Actions cache
-  before they run (`actions/cache`, keyed by run so every run saves a fresh entry
-  and `restore-keys` reads the newest). That turns "a repeat pull is free" into
-  "the first pull is free too". An evicted or missing entry costs a pull and
-  nothing else, because the cache stays a cache and never a gate. milestone 3 also
-  caches its pinned testers (`~/.careenage/tools`) the same way: they are pinned,
-  so a fresh download is pure cold-start cost.
+  before they run (`actions/cache`, keyed by run and milestone so every run saves
+  a fresh entry and `restore-keys` read the previous one for that milestone). That
+  turns "a repeat pull is free" into "the first pull is free too". An evicted or
+  missing entry costs a pull and nothing else, because the cache stays a cache and
+  never a gate. milestone 3 also caches its pinned testers (`~/.careenage/tools`)
+  the same way: they are pinned, so a fresh download is pure cold-start cost.
 - **HTTP-only charts are mirrored in once, then pinned by digest.** A chart
   repository cannot be cached by the registry proxy: the proxy speaks the OCI
   distribution API, and a chart repo speaks an index file plus tarballs. So
@@ -411,10 +411,16 @@ Traps, all of them found by running it rather than reading about it:
   removing the container, restoring the directory and confirming a cold container
   still serves every repository it held. A cache key, though, is IMMUTABLE - a
   fixed key saves once and never refreshes - which is why the key carries the run
-  id: each run writes a new entry and `restore-keys` reads the newest, and the
-  entries age out under GitHub's per-repo limit. On a restored (large) directory
-  zot spends a moment deduping blobs at startup before it answers (a few seconds
-  for ~124 MB), which is a pre-existing window and well inside what `bed up` takes.
+  id: each run writes a new entry and `restore-keys` read the previous one for that
+  milestone, and the entries age out under GitHub's per-repo limit. **Both the key
+  and the restore-key stay per-milestone.** An unprefixed fallback restore-key (a
+  shared pool) was tried and removed: it restores the NEWEST entry of the pool, and
+  the newest was a milestone whose bed pulls nothing (a 951-byte entry), so jobs
+  holding a 119 MB cache of their own restored the empty one instead. A milestone
+  whose bed pulls nothing just stays cold, which costs nothing because it pulls
+  nothing. On a restored (large) directory zot spends a moment deduping blobs at
+  startup before it answers (a few seconds for ~124 MB), which is a pre-existing
+  window and well inside what `bed up` takes.
 - **zot runs as ROOT, and an Actions cache runs as the runner user.** On a
   native-Docker runner the storage zot writes is root-owned `0700`/`0600` and the
   cache action cannot read it, so the SAVE fails with `permission denied` and
